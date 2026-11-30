@@ -107,10 +107,25 @@ func TestRequestAndApprove(t *testing.T) {
 	if _, err := os.Stat(src); err != nil {
 		t.Fatal("request must not run anything")
 	}
-	if err := settleRequest(&st, 1, true); err != nil {
+	if err := settleRequest(&st, "", true, 1, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dir + "/b.txt"); err != nil || len(st.Requests) != 0 {
 		t.Fatal("approve did not move the file")
+	}
+}
+
+func TestAgentApprovesOnlyInOwnTerritory(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(dir+"/a.txt", []byte("x"), 0o644)
+	st := State{Agents: map[string]string{"req": "", "own": ""},
+		Claims: []Claim{{dir, "req"}, {dir + "/out", "own"}}}
+	os.Mkdir(dir+"/out", 0o755)
+	addRequest(&st, "req", "mv", dir+"/a.txt", dir+"/out/a.txt", time.Now())
+	if settleRequest(&st, "other", false, 1, true) == nil {
+		t.Fatal("a stranger approved")
+	}
+	if err := settleRequest(&st, "own", false, 1, true); err != nil {
+		t.Fatal(err)
 	}
 }

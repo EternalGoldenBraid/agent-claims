@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-var forwarded = map[string]bool{"session": true, "claim": true, "spawn": true, "release": true, "list": true, "check": true, "grant": true, "request": true, "requests": true}
+var forwarded = map[string]bool{"session": true, "claim": true, "spawn": true, "release": true, "list": true, "check": true, "grant": true, "request": true, "requests": true, "approve": true, "deny": true}
 
 func usage() string {
 	me := whoami()
@@ -34,7 +34,7 @@ func usage() string {
   grant AGENT PATH MIN  owner only: lease PATH to AGENT for MIN minutes
   request mv|cp SRC DST  ask for a file operation outside the fence; root approves it
   requests              pending requests
-  approve ID | deny ID  root only: run or drop a request
+  approve ID | deny ID  destination's owner or root: run or drop a request
   hook                  git pre-commit check of staged files
   install-hook          write .git/hooks/pre-commit in the current repository
 Set AGENT_CLAIMS_ID to act as an agent; without it you are the human.`
@@ -184,20 +184,17 @@ func main() {
 		need(args, 3)
 		fail2(addRequest(&st, me, args[0], args[1], args[2], time.Now()))
 		fail2(save(st))
-		fmt.Printf("request %d pending: %s %s -> %s; root runs: claims approve %d\n", st.Requests[len(st.Requests)-1].ID, args[0], normalize(args[1]), normalize(args[2]), st.Requests[len(st.Requests)-1].ID)
+		fmt.Printf("request %d pending: %s %s -> %s; %s runs: claims approve %d\n", st.Requests[len(st.Requests)-1].ID, args[0], normalize(args[1]), normalize(args[2]), requestOwner(st, st.Requests[len(st.Requests)-1]), st.Requests[len(st.Requests)-1].ID)
 
 	case "requests":
 		for _, r := range st.Requests {
-			fmt.Printf("%d\t%s\t%s %s -> %s\n", r.ID, r.Agent, r.Op, r.Src, r.Dst)
+			fmt.Printf("%d\t%s\t%s %s -> %s\tfor %s\n", r.ID, r.Agent, r.Op, r.Src, r.Dst, requestOwner(st, r))
 		}
 
 	case "approve", "deny":
 		need(args, 1)
-		if !human {
-			fail(errors.New(cmd + " is for root only"))
-		}
 		id, _ := strconv.Atoi(args[0])
-		fail2(settleRequest(&st, id, cmd == "approve"))
+		fail2(settleRequest(&st, me, human, id, cmd == "approve"))
 		fail2(save(st))
 
 	case "hook":
@@ -426,7 +423,14 @@ func serve(c net.Conn, self, agent string) {
 func ui() {
 	draw := func() {
 		st, _ := load()
-		fmt.Print("\x1b[2J\x1b[H" + roots(st, isTTY(), time.Now()) + "\n\nq quits\n")
+		pend := ""
+		for _, r := range st.Requests {
+			pend += fmt.Sprintf("\n  %d  %s: %s %s -> %s  (for %s)", r.ID, r.Agent, r.Op, r.Src, r.Dst, requestOwner(st, r))
+		}
+		if pend != "" {
+			pend = "\n\nPending requests (a approves, d denies the oldest):" + pend
+		}
+		fmt.Print("\x1b[2J\x1b[H" + roots(st, isTTY(), time.Now()) + pend + "\n\nq quits\n")
 	}
 	draw()
 	if !isTTY() {
@@ -458,6 +462,14 @@ func ui() {
 		case k := <-keys:
 			if k == 'q' || k == 3 {
 				return
+			}
+			if k == 'a' || k == 'd' {
+				if st, err := load(); err == nil && len(st.Requests) > 0 {
+					if err := settleRequest(&st, "", true, st.Requests[0].ID, k == 'a'); err == nil {
+						save(st)
+					}
+					last = time.Time{}
+				}
 			}
 		case <-tick.C:
 			if fi, err := os.Stat(statePath()); err == nil && fi.ModTime() != last {

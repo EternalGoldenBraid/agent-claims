@@ -37,10 +37,20 @@ func addRequest(st *State, agent, op, src, dst string, now time.Time) error {
 }
 
 // settleRequest runs or drops one request. It never overwrites an existing destination.
-func settleRequest(st *State, id int, approve bool) error {
+// Root may settle any request. An agent may settle one only when it owns, or is an
+// ancestor of the owner of, the destination, and the requester may write the source.
+func settleRequest(st *State, approver string, human bool, id int, approve bool) error {
 	for i, r := range st.Requests {
 		if r.ID != id {
 			continue
+		}
+		if !human {
+			if ownerOf(st.Claims, r.Dst) == nil || !check(*st, approver, r.Dst, time.Now()).Allowed {
+				return fmt.Errorf("%s does not own %s; it is for %s", approver, r.Dst, requestOwner(*st, r))
+			}
+			if !check(*st, r.Agent, r.Src, time.Now()).Allowed {
+				return fmt.Errorf("%s may not write %s", r.Agent, r.Src)
+			}
 		}
 		if approve {
 			if _, err := os.Lstat(r.Dst); err == nil {
@@ -59,4 +69,12 @@ func settleRequest(st *State, id int, approve bool) error {
 		return nil
 	}
 	return errors.New("no such request")
+}
+
+// requestOwner names who should settle a request: the owner of the destination, else root.
+func requestOwner(st State, r Request) string {
+	if c := ownerOf(st.Claims, r.Dst); c != nil {
+		return c.Owner
+	}
+	return "root"
 }
