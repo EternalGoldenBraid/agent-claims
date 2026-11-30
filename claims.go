@@ -143,25 +143,29 @@ func fenceFor(st State, agent string) []string {
 	return out
 }
 
-// A parent registers a child and claims a path for it. The path must lie inside
+// A parent registers a child and claims paths for it. Each path must lie inside
 // the parent's own fence, so authority only narrows down the tree.
-func spawn(st *State, parent, child, path string) error {
+func spawn(st *State, parent, child string, paths ...string) error {
 	if _, ok := st.Agents[child]; ok {
 		return fmt.Errorf("%s already exists", child)
 	}
-	inside := false
-	for _, f := range fenceFor(*st, parent) {
-		if covers(f, path) {
-			inside = true
+	for _, path := range paths {
+		inside := false
+		for _, f := range fenceFor(*st, parent) {
+			if covers(f, path) {
+				inside = true
+			}
 		}
-	}
-	if !inside {
-		return fmt.Errorf("%s is outside %s's own area", path, parent)
+		if !inside {
+			return fmt.Errorf("%s is outside %s's own area", path, parent)
+		}
 	}
 	if st.Agents == nil {
 		st.Agents = map[string]string{}
 	}
 	st.Agents[child] = parent
-	st.Claims = append(st.Claims, Claim{normalize(path), child})
+	for _, path := range paths {
+		st.Claims = append(st.Claims, Claim{normalize(path), child})
+	}
 	return nil
 }

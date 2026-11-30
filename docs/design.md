@@ -94,7 +94,7 @@ of the claim state.
 ## Use it
 
 ```text
-claims spawn AGENT PATH          register an agent and the plot it owns
+claims spawn AGENT PATH...      register an agent and the plots it owns
 claims run AGENT -- CMD          start CMD fenced as AGENT
 claims session AGENT SESSION-ID  show the session id in the ui
 claims resume AGENT              copilot --resume <its session>, fenced

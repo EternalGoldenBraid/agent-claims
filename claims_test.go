@@ -138,3 +138,13 @@ func TestAgentTreeNestsChildren(t *testing.T) {
 		t.Fatalf("got %q want like %q", got, want)
 	}
 }
+
+func TestSpawnMultiplePathsIsAllOrNothing(t *testing.T) {
+	st := State{Claims: []Claim{{"/w/p", "p"}}, Agents: map[string]string{"p": ""}}
+	if spawn(&st, "p", "k", "/w/p/a", "/w/elsewhere") == nil || len(st.Claims) != 1 {
+		t.Fatal("partial spawn")
+	}
+	if err := spawn(&st, "p", "k", "/w/p/a", "/w/p/b"); err != nil || len(st.Claims) != 3 {
+		t.Fatalf("got %v, %d claims", err, len(st.Claims))
+	}
+}

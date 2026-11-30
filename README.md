@@ -14,7 +14,7 @@ Design and decisions: [docs/design.md](docs/design.md).
 
 ## Use
 
-    claims spawn kid /path                 # root: register a top-level agent; agent: a child
+    claims spawn kid /path [/path...]      # root: register a top-level agent; agent: a child
     claims run kid -- copilot              # run fenced (Landlock) to kid's claims
     claims session NAME SESSION-ID         # show the session id next to the agent in the ui
     claims resume NAME [--allow P]...      # copilot --resume <session>, fenced; writes ~/.copilot, caches, ~/.agent-mesh

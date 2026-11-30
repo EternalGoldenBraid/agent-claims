@@ -24,7 +24,7 @@ func usage() string {
   claim PATH [OWNER]    claim PATH as ` + me + `; a human may assign any OWNER
   release PATH          drop your claim on PATH (a human may release any)
   session AGENT ID      record AGENT's Copilot session id (shown in ui); an agent may set its own
-  spawn CHILD PATH      register CHILD under you and claim PATH for it (inside your own area)
+  spawn CHILD PATH...   register CHILD under you and claim each PATH for it (inside your own area)
   resume AGENT [--allow P]...  run copilot --resume <session> for AGENT, fenced (see: session)
   run AGENT [--allow P]... -- CMD   run CMD fenced (Landlock) to AGENT's claims and descendants'
   ui                    live collapsed view: only claim roots, nested; q to quit
@@ -124,12 +124,18 @@ func main() {
 				fail(fmt.Errorf("%s already exists", args[0]))
 			}
 			st.Agents[args[0]] = ""
-			st.Claims = append(st.Claims, Claim{normalize(args[1]), args[0]})
+			for _, p := range args[1:] {
+				st.Claims = append(st.Claims, Claim{normalize(p), args[0]})
+			}
 		} else {
-			fail2(spawn(&st, me, args[0], args[1]))
+			fail2(spawn(&st, me, args[0], args[1:]...))
 		}
 		fail2(save(st))
-		fmt.Printf("%s spawned, owns %s\n", args[0], normalize(args[1]))
+		var owned []string
+		for _, p := range args[1:] {
+			owned = append(owned, normalize(p))
+		}
+		fmt.Printf("%s spawned, owns %s\n", args[0], strings.Join(owned, ", "))
 
 	case "session":
 		need(args, 2)
