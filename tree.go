@@ -115,7 +115,7 @@ func roots(st State, useColor bool, now time.Time) string {
 			}
 			head, next = prefix+branch, prefix+cont
 		}
-		lines = append(lines, fmt.Sprintf("%s%s %s  %s%s", head, dot(c.Owner, useColor), c.Path, c.Owner, lease))
+		lines = append(lines, fmt.Sprintf("%s%s %s  %s%s", head, dot(c.Owner, useColor), c.Path, st.label(c.Owner), lease))
 		for k, child := range kids[i] {
 			line(child, next, k == len(kids[i])-1, false)
 		}

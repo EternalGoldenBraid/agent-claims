@@ -31,6 +31,16 @@ type State struct {
 	Claims []Claim           `json:"claims"`
 	Leases []Lease           `json:"leases"`
 	Agents map[string]string `json:"agents"`
+	// Sessions maps an agent id to its Copilot session id, for display and resume.
+	Sessions map[string]string `json:"sessions,omitempty"`
+}
+
+// label is the agent id with the short session id, when known.
+func (st State) label(owner string) string {
+	if s := st.Sessions[owner]; len(s) >= 8 {
+		return owner + " (" + s[:8] + ")"
+	}
+	return owner
 }
 
 func normalize(p string) string {

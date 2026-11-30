@@ -16,14 +16,16 @@ import (
 	"time"
 )
 
-var forwarded = map[string]bool{"claim": true, "spawn": true, "release": true, "list": true, "check": true, "grant": true}
+var forwarded = map[string]bool{"session": true, "claim": true, "spawn": true, "release": true, "list": true, "check": true, "grant": true}
 
 func usage() string {
 	me := whoami()
 	return `claims <command>
   claim PATH [OWNER]    claim PATH as ` + me + `; a human may assign any OWNER
   release PATH          drop your claim on PATH (a human may release any)
+  session AGENT ID      record AGENT's Copilot session id (shown in ui); an agent may set its own
   spawn CHILD PATH      register CHILD under you and claim PATH for it (inside your own area)
+  resume AGENT [--allow P]...  run copilot --resume <session> for AGENT, fenced (see: session)
   run AGENT [--allow P]... -- CMD   run CMD fenced (Landlock) to AGENT's claims and descendants'
   ui                    live collapsed view: only claim roots, nested; q to quit
   list                  all claims and leases
@@ -125,9 +127,20 @@ func main() {
 		fail2(save(st))
 		fmt.Printf("%s spawned, owns %s\n", args[0], normalize(args[1]))
 
+	case "session":
+		need(args, 2)
+		if !human && args[0] != me {
+			fail(fmt.Errorf("%s may only set its own session id", me))
+		}
+		if st.Sessions == nil {
+			st.Sessions = map[string]string{}
+		}
+		st.Sessions[args[0]] = args[1]
+		fail2(save(st))
+
 	case "list":
 		for _, c := range st.Claims {
-			fmt.Printf("%s\t%s\n", c.Owner, c.Path)
+			fmt.Printf("%s\t%s\n", st.label(c.Owner), c.Path)
 		}
 		for _, l := range st.Leases {
 			fmt.Printf("lease\t%s\t%s\tuntil %s\n", l.Agent, l.Path, l.Until)
@@ -189,6 +202,34 @@ func main() {
 
 	case "run":
 		runFenced(st, args)
+
+	case "resume":
+		need(args, 1)
+		id := st.Sessions[args[0]]
+		if id == "" {
+			fail(fmt.Errorf("no session id for %s; run `claims session %s ID`", args[0], args[0]))
+		}
+		home, _ := os.UserHomeDir()
+		// What Copilot itself needs to write. ~/.config is left out on purpose: the claim state lives there.
+		defaults := []string{filepath.Join(home, ".copilot"), filepath.Join(home, ".cache"),
+			filepath.Join(home, ".local", "state"), filepath.Join(home, ".local", "share", "agent-doc-review"),
+			filepath.Join(home, ".agent-mesh")} // the mesh database: an agent that cannot write it cannot register or hear messages
+		if g := os.Getenv("GH_CONFIG_DIR"); g != "" {
+			defaults = append(defaults, g)
+		}
+		sep := indexOf(args, "--")
+		extra := args[1:]
+		var rest []string
+		if sep >= 0 {
+			extra, rest = args[1:sep], args[sep+1:]
+		}
+		run := []string{args[0]}
+		for _, d := range defaults {
+			run = append(run, "--allow", d)
+		}
+		run = append(run, extra...)
+		run = append(run, "--", "copilot", "--resume", id)
+		runFenced(st, append(run, rest...))
 
 	case "ui":
 		ui()
