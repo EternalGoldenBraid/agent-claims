@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -89,5 +90,27 @@ func TestCollapsedViewNestsOnlyClaimRoots(t *testing.T) {
 	lines := strings.Split(out, "\n")
 	if len(lines) != 2 || !strings.Contains(lines[1], "└─ ■ /work/proj/vendor") {
 		t.Fatalf("got %q", out)
+	}
+}
+
+func TestRequestAndApprove(t *testing.T) {
+	dir := t.TempDir()
+	src := dir + "/a.txt"
+	os.WriteFile(src, []byte("x"), 0o644)
+	st := State{}
+	if addRequest(&st, "ag", "rm", src, dir+"/b", time.Now()) == nil {
+		t.Fatal("unknown op accepted")
+	}
+	if err := addRequest(&st, "ag", "mv", src, dir+"/b.txt", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(src); err != nil {
+		t.Fatal("request must not run anything")
+	}
+	if err := settleRequest(&st, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir + "/b.txt"); err != nil || len(st.Requests) != 0 {
+		t.Fatal("approve did not move the file")
 	}
 }

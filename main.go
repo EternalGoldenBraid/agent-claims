@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-var forwarded = map[string]bool{"session": true, "claim": true, "spawn": true, "release": true, "list": true, "check": true, "grant": true}
+var forwarded = map[string]bool{"session": true, "claim": true, "spawn": true, "release": true, "list": true, "check": true, "grant": true, "request": true, "requests": true}
 
 func usage() string {
 	me := whoami()
@@ -32,6 +32,9 @@ func usage() string {
   tree [ROOT] [DEPTH]   coloured directory tree with owners
   check PATH...         exit 1 if ` + me + ` may not edit PATH
   grant AGENT PATH MIN  owner only: lease PATH to AGENT for MIN minutes
+  request mv|cp SRC DST  ask for a file operation outside the fence; root approves it
+  requests              pending requests
+  approve ID | deny ID  root only: run or drop a request
   hook                  git pre-commit check of staged files
   install-hook          write .git/hooks/pre-commit in the current repository
 Set AGENT_CLAIMS_ID to act as an agent; without it you are the human.`
@@ -175,6 +178,26 @@ func main() {
 		need(args, 3)
 		minutes, _ := strconv.Atoi(args[2])
 		fail2(grant(&st, me, args[0], args[1], minutes, time.Now()))
+		fail2(save(st))
+
+	case "request":
+		need(args, 3)
+		fail2(addRequest(&st, me, args[0], args[1], args[2], time.Now()))
+		fail2(save(st))
+		fmt.Printf("request %d pending: %s %s -> %s; root runs: claims approve %d\n", st.Requests[len(st.Requests)-1].ID, args[0], normalize(args[1]), normalize(args[2]), st.Requests[len(st.Requests)-1].ID)
+
+	case "requests":
+		for _, r := range st.Requests {
+			fmt.Printf("%d\t%s\t%s %s -> %s\n", r.ID, r.Agent, r.Op, r.Src, r.Dst)
+		}
+
+	case "approve", "deny":
+		need(args, 1)
+		if !human {
+			fail(errors.New(cmd + " is for root only"))
+		}
+		id, _ := strconv.Atoi(args[0])
+		fail2(settleRequest(&st, id, cmd == "approve"))
 		fail2(save(st))
 
 	case "hook":

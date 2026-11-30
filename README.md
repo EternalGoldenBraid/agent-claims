@@ -21,11 +21,15 @@ Design and decisions: [docs/design.md](docs/design.md).
     claims ui                              # live collapsed tree of claim roots
     claims install-hook                    # git pre-commit check (advisory)
     claims grant sim@gpu /path 30          # owner lease (relaunch to take effect)
+    claims request mv SRC DST              # inside a fence: ask for a move or copy outside it
+    claims requests                        # pending requests
+    claims approve 1                       # root only: run request 1 (or: claims deny 1)
 
-Inside `claims run`, `claim`, `spawn`, `release`, `list`, `check` and `grant`
+Inside `claims run`, `claim`, `spawn`, `release`, `list`, `check`, `grant`, `request` and `requests`
 go through a per-launch broker, because the state file is outside the fence.
 An agent may edit its own claims and its descendants'. A plain shell (no
-`AGENT_CLAIMS_ID`) is the root and is never blocked.
+`AGENT_CLAIMS_ID`) is the root and is never blocked. A request changes nothing until root approves it;
+it never overwrites an existing destination.
 
 State: `~/.config/agent-claims/state.json` (`AGENT_CLAIMS_STATE` overrides).
 

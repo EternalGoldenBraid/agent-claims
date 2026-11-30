@@ -33,6 +33,8 @@ type State struct {
 	Agents map[string]string `json:"agents"`
 	// Sessions maps an agent id to its Copilot session id, for display and resume.
 	Sessions map[string]string `json:"sessions,omitempty"`
+	// Requests are file operations an agent asked for outside its fence; only a human runs them.
+	Requests []Request `json:"requests,omitempty"`
 }
 
 // label is the agent id with the short session id, when known.
