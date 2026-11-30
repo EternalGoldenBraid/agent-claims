@@ -21,6 +21,7 @@ Design and decisions: [docs/design.md](docs/design.md).
     claims ui                              # live collapsed tree of claim roots
     claims install-hook                    # git pre-commit check (advisory)
     claims grant sim@gpu /path 30          # owner lease (relaunch to take effect)
+    claims owner PATH                      # who to message first; `root` means file a request
     claims request mv SRC DST              # inside a fence: ask for a move or copy outside it
     claims requests                        # pending requests
     claims approve 1                       # destination's owner or root runs it (or: claims deny 1)

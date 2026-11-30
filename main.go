@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-var forwarded = map[string]bool{"session": true, "claim": true, "spawn": true, "release": true, "list": true, "check": true, "grant": true, "request": true, "requests": true, "approve": true, "deny": true}
+var forwarded = map[string]bool{"session": true, "claim": true, "spawn": true, "release": true, "list": true, "check": true, "grant": true, "request": true, "requests": true, "approve": true, "deny": true, "owner": true}
 
 func usage() string {
 	me := whoami()
@@ -33,6 +33,7 @@ func usage() string {
   check PATH...         exit 1 if ` + me + ` may not edit PATH
   grant AGENT PATH MIN  owner only: lease PATH to AGENT for MIN minutes
   request mv|cp SRC DST  ask for a file operation outside the fence; root approves it
+  owner PATH            who owns PATH (and their session id); none = root. Ask the owner first, request only if none
   requests              pending requests
   approve ID | deny ID  destination's owner or root: run or drop a request
   hook                  git pre-commit check of staged files
@@ -185,6 +186,15 @@ func main() {
 		fail2(addRequest(&st, me, args[0], args[1], args[2], time.Now()))
 		fail2(save(st))
 		fmt.Printf("request %d pending: %s %s -> %s; %s runs: claims approve %d\n", st.Requests[len(st.Requests)-1].ID, args[0], normalize(args[1]), normalize(args[2]), requestOwner(st, st.Requests[len(st.Requests)-1]), st.Requests[len(st.Requests)-1].ID)
+
+	case "owner":
+		need(args, 1)
+		c := ownerOf(st.Claims, args[0])
+		if c == nil {
+			fmt.Println("root")
+			return
+		}
+		fmt.Printf("%s\t%s\t%s\n", c.Owner, st.Sessions[c.Owner], color(c.Owner))
 
 	case "requests":
 		for _, r := range st.Requests {
