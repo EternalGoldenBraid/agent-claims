@@ -93,6 +93,14 @@ of the claim state.
 
 ## Use it
 
+Build (Go, no cgo), then put `claims` on the `PATH`:
+
+```text
+go test ./... && CGO_ENABLED=0 go build -o claims .
+```
+
+A running agent keeps the old binary until it is relaunched.
+
 ```text
 claims spawn AGENT PATH...      register an agent and the plots it owns
 claims run AGENT -- CMD          start CMD fenced as AGENT
