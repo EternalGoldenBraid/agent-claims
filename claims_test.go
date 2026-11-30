@@ -1,0 +1,93 @@
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+var claims = []Claim{
+	{"/work/proj", "own@laptop"},
+	{"/work/proj/vendor", "other@laptop"},
+}
+
+func TestLongestPrefixWins(t *testing.T) {
+	if ownerOf(claims, "/work/proj/src/a.js").Owner != "own@laptop" {
+		t.Fatal("src")
+	}
+	if ownerOf(claims, "/work/proj/vendor/x").Owner != "other@laptop" {
+		t.Fatal("vendor")
+	}
+	if covers("/work/proj", "/work/proj-docs/x") {
+		t.Fatal("sibling matched")
+	}
+}
+
+func TestNonOwnerBlockedUnclaimedFree(t *testing.T) {
+	st := State{Claims: claims}
+	now := time.Now()
+	if check(st, "sim@gpu", "/work/proj/x", now).Allowed {
+		t.Fatal("non-owner allowed")
+	}
+	if !check(st, "sim@gpu", "/tmp/x", now).Allowed {
+		t.Fatal("unclaimed blocked")
+	}
+	if !check(st, "own@laptop", "/work/proj/x", now).Allowed {
+		t.Fatal("owner blocked")
+	}
+}
+
+func TestOnlyOwnerLeasesAndItExpires(t *testing.T) {
+	st := State{Claims: claims}
+	if grant(&st, "sim@gpu", "sim@gpu", "/work/proj", 5, time.Now()) == nil {
+		t.Fatal("non-owner granted")
+	}
+	t0 := time.Now()
+	if err := grant(&st, "own@laptop", "sim@gpu", "/work/proj", 5, t0); err != nil {
+		t.Fatal(err)
+	}
+	if !check(st, "sim@gpu", "/work/proj/x", t0.Add(time.Minute)).Allowed {
+		t.Fatal("lease not live")
+	}
+	if check(st, "sim@gpu", "/work/proj/x", t0.Add(10*time.Minute)).Allowed {
+		t.Fatal("lease did not expire")
+	}
+}
+
+func TestAncestorsEditDescendantsCousinsDoNot(t *testing.T) {
+	agents := map[string]string{"a": "", "b": "a", "c": "a", "d": "b"}
+	st := State{Claims: []Claim{{"/w/d", "d"}}, Agents: agents}
+	now := time.Now()
+	for agent, want := range map[string]bool{"a": true, "b": true, "c": false, "d": true} {
+		if got := check(st, agent, "/w/d/x", now).Allowed; got != want {
+			t.Fatalf("%s: got %v want %v", agent, got, want)
+		}
+	}
+	if isAncestor(agents, "d", "a") {
+		t.Fatal("child is not an ancestor")
+	}
+}
+
+func TestSpawnStaysInsideParentArea(t *testing.T) {
+	st := State{Claims: []Claim{{"/w/p", "p"}}, Agents: map[string]string{"p": ""}}
+	if spawn(&st, "p", "k", "/w/elsewhere") == nil {
+		t.Fatal("spawn outside area allowed")
+	}
+	if err := spawn(&st, "p", "k", "/w/p/k"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(fenceFor(st, "p"), ","); got != "/w/p,/w/p/k" {
+		t.Fatalf("parent fence %s", got)
+	}
+	if got := strings.Join(fenceFor(st, "k"), ","); got != "/w/p/k" {
+		t.Fatalf("child fence %s", got)
+	}
+}
+
+func TestCollapsedViewNestsOnlyClaimRoots(t *testing.T) {
+	out := roots(State{Claims: claims}, false, time.Now())
+	lines := strings.Split(out, "\n")
+	if len(lines) != 2 || !strings.Contains(lines[1], "└─ ■ /work/proj/vendor") {
+		t.Fatalf("got %q", out)
+	}
+}

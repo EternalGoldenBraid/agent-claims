@@ -1,0 +1,36 @@
+# agent-claims
+
+Standalone Go tool (standard library only, one static binary): agents own parts of the filesystem tree, and an edit outside
+your own part is stopped and redirected to the owner.
+
+- A **claim** binds any path (repository or not) to an owner `slug@machine`.
+  The longest matching prefix decides.
+- Each owner gets a stable colour (hash of the owner id) for tree views.
+- `check(agent, path)` allows the owner, unclaimed paths and leaseholders;
+  anyone else is told to contact the owner.
+- Only the owner can `grant` a time-limited lease.
+
+Design and decisions: [docs/design.md](docs/design.md).
+
+## Use
+
+    claims spawn kid /path                 # human: register a root agent; agent: a child
+    claims run kid -- copilot              # run fenced (Landlock) to kid's claims
+    claims ui                              # live collapsed tree of claim roots
+    claims install-hook                    # git pre-commit check (advisory)
+    claims grant sim@gpu /path 30          # owner lease (relaunch to take effect)
+
+Inside `claims run`, `claim`, `spawn`, `release`, `list`, `check` and `grant`
+go through a per-launch broker, because the state file is outside the fence.
+An agent may edit its own claims and its descendants'. A plain shell (no
+`AGENT_CLAIMS_ID`) is the human and is never blocked.
+
+State: `~/.config/agent-claims/state.json` (`AGENT_CLAIMS_STATE` overrides).
+
+Enforcement: `claims run` fences the process with Landlock (no sudo). Without
+the launcher, identity is only declared through `AGENT_CLAIMS_ID` and the git
+hook is advisory. See the design for limits.
+
+Next: leases as relaunch, a handoff command, a web view, network fencing.
+
+    go test ./... && CGO_ENABLED=0 go build -o claims .

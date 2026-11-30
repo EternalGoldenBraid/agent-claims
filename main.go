@@ -1,0 +1,405 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+var forwarded = map[string]bool{"claim": true, "spawn": true, "release": true, "list": true, "check": true, "grant": true}
+
+func usage() string {
+	me := whoami()
+	return `claims <command>
+  claim PATH [OWNER]    claim PATH as ` + me + `; a human may assign any OWNER
+  release PATH          drop your claim on PATH (a human may release any)
+  spawn CHILD PATH      register CHILD under you and claim PATH for it (inside your own area)
+  run AGENT [--allow P]... -- CMD   run CMD fenced (Landlock) to AGENT's claims and descendants'
+  ui                    live collapsed view: only claim roots, nested; q to quit
+  list                  all claims and leases
+  tree [ROOT] [DEPTH]   coloured directory tree with owners
+  check PATH...         exit 1 if ` + me + ` may not edit PATH
+  grant AGENT PATH MIN  owner only: lease PATH to AGENT for MIN minutes
+  hook                  git pre-commit check of staged files
+  install-hook          write .git/hooks/pre-commit in the current repository
+Set AGENT_CLAIMS_ID to act as an agent; without it you are the human.`
+}
+
+func fail(err error) {
+	fmt.Fprintf(os.Stderr, "claims: %v\n", err)
+	os.Exit(1)
+}
+
+func isTTY() bool {
+	fi, err := os.Stdout.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Println(usage())
+		return
+	}
+	cmd, args := os.Args[1], os.Args[2:]
+
+	if cmd == "__fence" { // internal: apply the fence, then exec
+		sep := indexOf(args, "--")
+		var rw []string
+		for i := 0; i < sep; i += 2 {
+			rw = append(rw, args[i+1])
+		}
+		fail(fenceAndExec(rw, args[sep+1:]))
+	}
+
+	// Inside a fence the state file is unwritable: ask the broker.
+	if sock := os.Getenv("AGENT_CLAIMS_SOCK"); sock != "" && forwarded[cmd] {
+		os.Exit(askBroker(sock, cmd, args))
+	}
+
+	st, err := load()
+	if err != nil {
+		fail(err)
+	}
+	me := whoami()
+	human := isHuman()
+
+	switch cmd {
+	case "claim":
+		need(args, 1)
+		path := normalize(args[0])
+		owner := me
+		if human && len(args) > 1 {
+			owner = args[1]
+		}
+		for i := range st.Claims {
+			if st.Claims[i].Path == path {
+				if st.Claims[i].Owner != owner && !human {
+					fail(fmt.Errorf("%s is already claimed by %s", path, st.Claims[i].Owner))
+				}
+				st.Claims[i].Owner = owner
+				fail2(save(st))
+				fmt.Printf("%s claims %s\n", owner, path)
+				return
+			}
+		}
+		if above := ownerOf(st.Claims, path); above != nil && above.Owner != owner && !human {
+			fail(fmt.Errorf("%s lies inside %s's %s", path, above.Owner, above.Path))
+		}
+		st.Claims = append(st.Claims, Claim{path, owner})
+		fail2(save(st))
+		fmt.Printf("%s claims %s\n", owner, path)
+
+	case "release":
+		need(args, 1)
+		path := normalize(args[0])
+		for i, c := range st.Claims {
+			if c.Path == path && (c.Owner == me || human) {
+				st.Claims = append(st.Claims[:i], st.Claims[i+1:]...)
+				fail2(save(st))
+				return
+			}
+		}
+		fail(fmt.Errorf("%s holds no claim on %s", me, path))
+
+	case "spawn":
+		need(args, 2)
+		if human {
+			if _, ok := st.Agents[args[0]]; ok {
+				fail(fmt.Errorf("%s already exists", args[0]))
+			}
+			st.Agents[args[0]] = ""
+			st.Claims = append(st.Claims, Claim{normalize(args[1]), args[0]})
+		} else {
+			fail2(spawn(&st, me, args[0], args[1]))
+		}
+		fail2(save(st))
+		fmt.Printf("%s spawned, owns %s\n", args[0], normalize(args[1]))
+
+	case "list":
+		for _, c := range st.Claims {
+			fmt.Printf("%s\t%s\n", c.Owner, c.Path)
+		}
+		for _, l := range st.Leases {
+			fmt.Printf("lease\t%s\t%s\tuntil %s\n", l.Agent, l.Path, l.Until)
+		}
+
+	case "tree":
+		root, depth := ".", 2
+		if len(args) > 0 {
+			root = args[0]
+		}
+		if len(args) > 1 {
+			depth, _ = strconv.Atoi(args[1])
+		}
+		fmt.Println(tree(st.Claims, root, depth, isTTY()))
+
+	case "check":
+		bad := false
+		for _, p := range args {
+			if human {
+				continue
+			}
+			if d := check(st, me, p, time.Now()); !d.Allowed {
+				fmt.Fprintf(os.Stderr, "claims: %s\n", d.Reason)
+				bad = true
+			}
+		}
+		if bad {
+			os.Exit(1)
+		}
+
+	case "grant":
+		need(args, 3)
+		minutes, _ := strconv.Atoi(args[2])
+		fail2(grant(&st, me, args[0], args[1], minutes, time.Now()))
+		fail2(save(st))
+
+	case "hook":
+		top := gitOut("rev-parse", "--show-toplevel")
+		bad := false
+		for _, f := range strings.Split(gitOut("diff", "--cached", "--name-only", "-z"), "\x00") {
+			if f == "" || human {
+				continue
+			}
+			if d := check(st, me, filepath.Join(strings.TrimSpace(top), f), time.Now()); !d.Allowed {
+				fmt.Fprintf(os.Stderr, "claims: %s\n", d.Reason)
+				bad = true
+			}
+		}
+		if bad {
+			os.Exit(1)
+		}
+
+	case "install-hook":
+		dir := strings.TrimSpace(gitOut("rev-parse", "--git-path", "hooks"))
+		self, _ := os.Executable()
+		file := filepath.Join(dir, "pre-commit")
+		fail2(os.WriteFile(file, []byte("#!/bin/sh\nexec "+self+" hook\n"), 0o755))
+		fmt.Println("installed", file)
+
+	case "run":
+		runFenced(st, args)
+
+	case "ui":
+		ui()
+
+	default:
+		fmt.Println(usage())
+	}
+}
+
+func fail2(err error) {
+	if err != nil {
+		fail(err)
+	}
+}
+
+func need(args []string, n int) {
+	if len(args) < n {
+		fail(errors.New("missing arguments; run `claims` for usage"))
+	}
+}
+
+func indexOf(s []string, v string) int {
+	for i, x := range s {
+		if x == v {
+			return i
+		}
+	}
+	return -1
+}
+
+func gitOut(args ...string) string {
+	out, err := exec.Command("git", args...).Output()
+	if err != nil {
+		fail(fmt.Errorf("git %s: %v", args[0], err))
+	}
+	return string(out)
+}
+
+type request struct {
+	Cmd  string   `json:"cmd"`
+	Args []string `json:"args"`
+}
+
+type reply struct {
+	Code int    `json:"code"`
+	Out  string `json:"out"`
+	Err  string `json:"err"`
+}
+
+func askBroker(sock, cmd string, args []string) int {
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "claims: broker: %v\n", err)
+		return 1
+	}
+	defer c.Close()
+	json.NewEncoder(c).Encode(request{cmd, args})
+	c.(*net.UnixConn).CloseWrite()
+	var r reply
+	if err := json.NewDecoder(c).Decode(&r); err != nil {
+		fmt.Fprintln(os.Stderr, "claims: broker: no reply")
+		return 1
+	}
+	fmt.Fprint(os.Stdout, r.Out)
+	fmt.Fprint(os.Stderr, r.Err)
+	return r.Code
+}
+
+// runFenced starts one broker for one agent and runs the command in a fence.
+// The broker's agent id is fixed here and is never read from a request.
+func runFenced(st State, args []string) {
+	sep := indexOf(args, "--")
+	if sep < 1 || sep == len(args)-1 {
+		fail(errors.New("usage: claims run AGENT [--allow PATH]... -- CMD [ARGS...]"))
+	}
+	agent := args[0]
+	var allow []string
+	for i := 1; i+1 < sep; i++ {
+		if args[i] == "--allow" {
+			allow = append(allow, args[i+1])
+		}
+	}
+	dir := filepath.Join(envOr("XDG_RUNTIME_DIR", os.TempDir()), "agent-claims")
+	fail2(os.MkdirAll(dir, 0o700))
+	socket := filepath.Join(dir, fmt.Sprintf("%s-%d.sock", agent, os.Getpid()))
+	ln, err := net.Listen("unix", socket)
+	fail2(err)
+	defer os.Remove(socket)
+
+	self, _ := os.Executable()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go serve(c, self, agent)
+		}
+	}()
+
+	// The fence is computed now: claims made later apply to the next launch.
+	rw := append(fenceFor(st, agent), allow...)
+	rw = append(rw, "/dev", "/tmp", dir)
+	child := []string{"__fence"}
+	for _, p := range rw {
+		child = append(child, "--rw", p)
+	}
+	child = append(child, "--")
+	child = append(child, args[sep+1:]...)
+
+	cmd := exec.Command(self, child...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	cmd.Env = append(os.Environ(), "AGENT_CLAIMS_ID="+agent, "AGENT_CLAIMS_SOCK="+socket)
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	fail2(cmd.Start())
+	go func() {
+		for s := range sig {
+			cmd.Process.Signal(s)
+		}
+	}()
+	err = cmd.Wait()
+	ln.Close()
+	os.Remove(socket)
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		os.Exit(ee.ExitCode())
+	}
+	fail2(err)
+}
+
+func envOr(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return d
+}
+
+func serve(c net.Conn, self, agent string) {
+	defer c.Close()
+	var req request
+	if err := json.NewDecoder(c).Decode(&req); err != nil {
+		return
+	}
+	enc := json.NewEncoder(c)
+	if !forwarded[req.Cmd] {
+		enc.Encode(reply{1, "", fmt.Sprintf("claims: %s is not available inside a fence\n", req.Cmd)})
+		return
+	}
+	cmd := exec.Command(self, append([]string{req.Cmd}, req.Args...)...)
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	env := []string{}
+	for _, e := range os.Environ() {
+		if !strings.HasPrefix(e, "AGENT_CLAIMS_ID=") && !strings.HasPrefix(e, "AGENT_CLAIMS_SOCK=") {
+			env = append(env, e)
+		}
+	}
+	cmd.Env = append(env, "AGENT_CLAIMS_ID="+agent)
+	code := 0
+	if err := cmd.Run(); err != nil {
+		code = 1
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			code = ee.ExitCode()
+		}
+	}
+	enc.Encode(reply{code, out.String(), errb.String()})
+}
+
+func ui() {
+	draw := func() {
+		st, _ := load()
+		fmt.Print("\x1b[2J\x1b[H" + roots(st, isTTY(), time.Now()) + "\n\nq quits\n")
+	}
+	draw()
+	if !isTTY() {
+		return
+	}
+	raw := exec.Command("stty", "-icanon", "-echo")
+	raw.Stdin = os.Stdin
+	raw.Run()
+	restore := func() {
+		r := exec.Command("stty", "icanon", "echo")
+		r.Stdin = os.Stdin
+		r.Run()
+	}
+	defer restore()
+	keys := make(chan byte)
+	go func() {
+		b := make([]byte, 1)
+		for {
+			if _, err := os.Stdin.Read(b); err != nil {
+				return
+			}
+			keys <- b[0]
+		}
+	}()
+	var last time.Time
+	tick := time.NewTicker(500 * time.Millisecond)
+	for {
+		select {
+		case k := <-keys:
+			if k == 'q' || k == 3 {
+				return
+			}
+		case <-tick.C:
+			if fi, err := os.Stat(statePath()); err == nil && fi.ModTime() != last {
+				last = fi.ModTime()
+				draw()
+			}
+		}
+	}
+}
