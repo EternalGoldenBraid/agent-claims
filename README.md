@@ -18,7 +18,7 @@ Design and decisions: [docs/design.md](docs/design.md).
     claims run kid -- copilot              # run fenced (Landlock) to kid's claims
     claims session NAME SESSION-ID         # show the session id next to the agent in the ui
     claims resume NAME [--allow P]...      # copilot --resume <session>, fenced; writes ~/.copilot, caches, ~/.agent-mesh
-    claims ui                              # live collapsed tree of claim roots
+    claims ui                              # live agent tree (parent → child) and claim roots
     claims install-hook                    # git pre-commit check (advisory)
     claims grant sim@gpu /path 30          # owner lease (relaunch to take effect)
     claims owner PATH                      # who to message first; `root` means file a request

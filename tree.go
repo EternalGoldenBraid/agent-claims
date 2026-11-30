@@ -128,3 +128,57 @@ func roots(st State, useColor bool, now time.Time) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+// Agents nested by parent, each with the claim roots it owns. Claim owners not
+// registered as agents appear at the top.
+func agentTree(st State, useColor bool) string {
+	kids := map[string][]string{}
+	seen := map[string]bool{}
+	add := func(id string) {
+		if !seen[id] {
+			seen[id] = true
+			kids[st.Agents[id]] = append(kids[st.Agents[id]], id)
+		}
+	}
+	for id := range st.Agents {
+		add(id)
+	}
+	for _, c := range st.Claims {
+		add(c.Owner)
+	}
+	for _, l := range kids {
+		sort.Strings(l)
+	}
+	var lines []string
+	var walk func(id, prefix string, last, top bool, depth int)
+	walk = func(id, prefix string, last, top bool, depth int) {
+		var paths []string
+		for _, c := range st.Claims {
+			if c.Owner == id {
+				paths = append(paths, c.Path)
+			}
+		}
+		head, next := "", ""
+		if !top {
+			branch, cont := "├─ ", "│  "
+			if last {
+				branch, cont = "└─ ", "   "
+			}
+			head, next = prefix+branch, prefix+cont
+		}
+		lines = append(lines, strings.TrimRight(fmt.Sprintf("%s%s %s  %s", head, dot(id, useColor), st.label(id), strings.Join(paths, ", ")), " "))
+		if depth > 20 {
+			return
+		}
+		for i, k := range kids[id] {
+			walk(k, next, i == len(kids[id])-1, false, depth+1)
+		}
+	}
+	for i, id := range kids[""] {
+		walk(id, "", i == len(kids[""])-1, true, 0)
+	}
+	if len(lines) == 0 {
+		return "no agents"
+	}
+	return strings.Join(lines, "\n")
+}

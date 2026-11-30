@@ -129,3 +129,12 @@ func TestAgentApprovesOnlyInOwnTerritory(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAgentTreeNestsChildren(t *testing.T) {
+	st := State{Agents: map[string]string{"p": "", "c": "p"}, Claims: []Claim{{"/w/c", "c"}}}
+	got := agentTree(st, false)
+	want := "■ p  \n└─ ■ c  /w/c"
+	if strings.TrimRight(strings.Split(got, "\n")[0], " ") != "■ p" || !strings.Contains(got, "└─ ■ c  /w/c") {
+		t.Fatalf("got %q want like %q", got, want)
+	}
+}

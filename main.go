@@ -440,7 +440,7 @@ func ui() {
 		if pend != "" {
 			pend = "\n\nPending requests (a approves, d denies the oldest):" + pend
 		}
-		fmt.Print("\x1b[2J\x1b[H" + roots(st, isTTY(), time.Now()) + pend + "\n\nq quits\n")
+		fmt.Print("\x1b[2J\x1b[H" + "Agents\n" + agentTree(st, isTTY()) + "\n\nClaims\n" + roots(st, isTTY(), time.Now()) + pend + "\n\nq quits\n")
 	}
 	draw()
 	if !isTTY() {
