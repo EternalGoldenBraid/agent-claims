@@ -194,7 +194,7 @@ func main() {
 			fmt.Println("root")
 			return
 		}
-		fmt.Printf("%s\t%s\t%s\n", c.Owner, st.Sessions[c.Owner], color(c.Owner))
+		fmt.Printf("%s\t%s\t%s %s\n", c.Owner, st.Sessions[c.Owner], dot(c.Owner, isTTY() && os.Getenv("NO_COLOR") == ""), color(c.Owner))
 
 	case "requests":
 		for _, r := range st.Requests {
