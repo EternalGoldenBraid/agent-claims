@@ -14,6 +14,7 @@ Design and decisions: [docs/design.md](docs/design.md).
 
 ## Use
 
+    claims start kid                       # first launch of a new agent (fenced copilot); then: claims session kid ID
     claims spawn kid /path [/path...]      # root: register a top-level agent; agent: a child
     claims run kid -- copilot              # run fenced (Landlock) to kid's claims
     claims session NAME SESSION-ID         # show the session id next to the agent in the ui

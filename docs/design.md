@@ -105,6 +105,7 @@ A running agent keeps the old binary until it is relaunched.
 claims spawn AGENT PATH...      register an agent and the plots it owns
 claims run AGENT -- CMD          start CMD fenced as AGENT
 claims session AGENT SESSION-ID  show the session id in the ui
+claims start AGENT               a new copilot session, fenced (then: session)
 claims resume AGENT              copilot --resume <its session>, fenced
 claims ui                        live view of who owns what
 ```

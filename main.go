@@ -25,6 +25,7 @@ func usage() string {
   release PATH          drop your claim on PATH (a human may release any)
   session AGENT ID      record AGENT's Copilot session id (shown in ui); an agent may set its own
   spawn CHILD PATH...   register CHILD under you and claim each PATH for it (inside your own area)
+  start AGENT [--allow P]...   run a new copilot session for AGENT, fenced; then record it with: session
   resume AGENT [--allow P]...  run copilot --resume <session> for AGENT, fenced (see: session)
   run AGENT [--allow P]... -- CMD   run CMD fenced (Landlock) to AGENT's claims and descendants'
   ui                    live collapsed view: only claim roots, nested; q to quit
@@ -239,11 +240,15 @@ func main() {
 	case "run":
 		runFenced(st, args)
 
-	case "resume":
+	case "resume", "start":
 		need(args, 1)
-		id := st.Sessions[args[0]]
-		if id == "" {
-			fail(fmt.Errorf("no session id for %s; run `claims session %s ID`", args[0], args[0]))
+		copilot := []string{"copilot"}
+		if cmd == "resume" {
+			id := st.Sessions[args[0]]
+			if id == "" {
+				fail(fmt.Errorf("no session id for %s; run `claims session %s ID`", args[0], args[0]))
+			}
+			copilot = append(copilot, "--resume", id)
 		}
 		home, _ := os.UserHomeDir()
 		// What Copilot itself needs to write. ~/.config is left out on purpose: the claim state lives there.
@@ -264,7 +269,8 @@ func main() {
 			run = append(run, "--allow", d)
 		}
 		run = append(run, extra...)
-		run = append(run, "--", "copilot", "--resume", id)
+		run = append(run, "--")
+		run = append(run, copilot...)
 		runFenced(st, append(run, rest...))
 
 	case "ui":
