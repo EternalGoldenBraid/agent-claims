@@ -1,7 +1,7 @@
 # agent-claims
 
 Standalone Go tool (standard library only, one static binary): agents own parts of the filesystem tree, and an edit outside
-your own part is stopped and redirected to the owner.
+an agent's own part is stopped and redirected to the owner.
 
 - A **claim** binds any path (repository or not) to an owner `slug@machine`.
   The longest matching prefix decides.
@@ -14,7 +14,7 @@ Design and decisions: [docs/design.md](docs/design.md).
 
 ## Use
 
-    claims spawn kid /path                 # human: register a root agent; agent: a child
+    claims spawn kid /path                 # root: register a top-level agent; agent: a child
     claims run kid -- copilot              # run fenced (Landlock) to kid's claims
     claims session NAME SESSION-ID         # show the session id next to the agent in the ui
     claims resume NAME [--allow P]...      # copilot --resume <session>, fenced; writes ~/.copilot, caches, ~/.agent-mesh
@@ -25,7 +25,7 @@ Design and decisions: [docs/design.md](docs/design.md).
 Inside `claims run`, `claim`, `spawn`, `release`, `list`, `check` and `grant`
 go through a per-launch broker, because the state file is outside the fence.
 An agent may edit its own claims and its descendants'. A plain shell (no
-`AGENT_CLAIMS_ID`) is the human and is never blocked.
+`AGENT_CLAIMS_ID`) is the root and is never blocked.
 
 State: `~/.config/agent-claims/state.json` (`AGENT_CLAIMS_STATE` overrides).
 
