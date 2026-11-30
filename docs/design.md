@@ -135,6 +135,13 @@ must be relaunched with `claims run` or `claims resume`.
    - A lease means relaunching the leased agent with a wider fence.
 8. **The claim state lives outside every fence.** A fenced agent reaches it
    only through a broker.
+9. **A parent can write in its children's subtrees; convention guards it.**
+   The kernel separates siblings, not ancestors from descendants, because a
+   fence cannot subtract a subtree. Before writing in a path that may belong
+   to a descendant, an ancestor runs `claims owner PATH`, and messages the
+   owner when it is someone else. A mount-namespace layer (read-only binds
+   for descendants' subtrees) could enforce this; it is left out for its
+   complexity.
 
 ## Parts
 
