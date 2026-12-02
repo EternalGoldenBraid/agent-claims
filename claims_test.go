@@ -192,3 +192,20 @@ func TestRenameAll(t *testing.T) {
 		t.Fatal("a refused rename changed state")
 	}
 }
+
+func TestEnsureClaimOnResume(t *testing.T) {
+	t.Setenv("AGENT_CLAIMS_STATE", t.TempDir()+"/s.json")
+	st := State{Claims: []Claim{{"/w/other", "o"}}}
+	if ok, err := ensureClaim(&st, "k", "/w/proj"); !ok || err != nil || ownerOf(st.Claims, "/w/proj").Owner != "k" {
+		t.Fatalf("not claimed: %v %v", ok, err)
+	}
+	if ok, _ := ensureClaim(&st, "k", "/w/elsewhere"); ok {
+		t.Fatal("an agent with a claim must not get another")
+	}
+	if _, err := ensureClaim(&st, "n", "/w/other/sub"); err == nil {
+		t.Fatal("claimed inside someone else's area")
+	}
+	if _, err := ensureClaim(&st, "n", "/"); err == nil {
+		t.Fatal("claimed the root")
+	}
+}

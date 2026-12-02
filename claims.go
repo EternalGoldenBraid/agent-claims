@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -168,4 +169,34 @@ func spawn(st *State, parent, child string, paths ...string) error {
 		st.Claims = append(st.Claims, Claim{normalize(path), child})
 	}
 	return nil
+}
+
+// ensureClaim gives a resumed or started agent the folder it is launched from when it owns nothing yet, so
+// its fence is never empty. It refuses a folder that already belongs to someone else, and home or root.
+func ensureClaim(st *State, agent, dir string) (bool, error) {
+	for _, c := range st.Claims {
+		if c.Owner == agent {
+			return false, nil
+		}
+	}
+	for id, parent := range st.Agents {
+		if parent == agent && id != agent {
+			return false, nil // a parent's fence is its children's claims
+		}
+	}
+	dir = normalize(dir)
+	if home, _ := os.UserHomeDir(); dir == home || dir == "/" {
+		return false, fmt.Errorf("%s owns no claim and %s is too broad to claim for it; cd into its project or run: claims claim PATH %s", agent, dir, agent)
+	}
+	if c := ownerOf(st.Claims, dir); c != nil {
+		return false, fmt.Errorf("%s owns no claim and %s lies inside %s's %s; claim a folder explicitly: claims claim PATH %s", agent, dir, c.Owner, c.Path, agent)
+	}
+	st.Claims = append(st.Claims, Claim{dir, agent})
+	if st.Agents == nil {
+		st.Agents = map[string]string{}
+	}
+	if _, ok := st.Agents[agent]; !ok {
+		st.Agents[agent] = ""
+	}
+	return true, save(*st)
 }

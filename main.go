@@ -285,6 +285,14 @@ func main() {
 			}
 			copilot = append(copilot, "--resume", id)
 		}
+		if human {
+			cwd, _ := os.Getwd()
+			claimed, err := ensureClaim(&st, args[0], cwd)
+			fail2(err)
+			if claimed {
+				fmt.Printf("%s had no claim: claimed %s for it\n", args[0], normalize(cwd))
+			}
+		}
 		home, _ := os.UserHomeDir()
 		// What Copilot itself needs to write. ~/.config is left out on purpose: the claim state lives there.
 		defaults := []string{filepath.Join(home, ".copilot"), filepath.Join(home, ".cache"),
