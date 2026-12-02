@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -13,7 +12,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 )
@@ -479,85 +477,11 @@ func ui() {
 		}
 		fmt.Print("\x1b[2J\x1b[H" + "Agents\n" + agentTree(st, isTTY()) + "\n\nClaims\n" + roots(st, isTTY(), time.Now()) + pend + "\n\ne renames agents in $EDITOR, q quits\n")
 	}
-	draw()
 	if !isTTY() {
+		draw()
 		return
 	}
-	raw := exec.Command("stty", "-icanon", "-echo")
-	raw.Stdin = os.Stdin
-	raw.Run()
-	restore := func() {
-		r := exec.Command("stty", "icanon", "echo")
-		r.Stdin = os.Stdin
-		r.Run()
-	}
-	defer restore()
-	keys := make(chan byte)
-	// The reader polls instead of blocking, so it can be held off while an editor owns the terminal.
-	var gate sync.Mutex
-	go func() {
-		b := make([]byte, 1)
-		for {
-			gate.Lock()
-			var set syscall.FdSet
-			set.Bits[0] = 1
-			wait := syscall.Timeval{Usec: 100_000}
-			ready, _ := syscall.Select(1, &set, nil, nil, &wait)
-			got := false
-			if ready > 0 {
-				n, err := os.Stdin.Read(b)
-				if err != nil && n == 0 {
-					gate.Unlock()
-					return
-				}
-				got = n > 0
-			}
-			gate.Unlock()
-			if got {
-				keys <- b[0]
-			}
-		}
-	}()
-	var last time.Time
-	tick := time.NewTicker(500 * time.Millisecond)
-	for {
-		select {
-		case k := <-keys:
-			if k == 'q' || k == 3 {
-				return
-			}
-			if k == 'e' || k == 'r' {
-				gate.Lock()
-				restore()
-				st, err := load()
-				if err == nil {
-					_, err = editNames(&st)
-				}
-				if err != nil {
-					fmt.Fprintf(os.Stderr, "\nclaims: %v (press Enter)\n", err)
-					bufio.NewReader(os.Stdin).ReadString('\n')
-				}
-				raw := exec.Command("stty", "-icanon", "-echo")
-				raw.Stdin = os.Stdin
-				raw.Run()
-				gate.Unlock()
-				last = time.Time{}
-			}
-			if k == 'a' || k == 'd' {
-				if st, err := load(); err == nil && len(st.Requests) > 0 {
-					if err := settleRequest(&st, "", true, st.Requests[0].ID, k == 'a'); err == nil {
-						save(st)
-					}
-					last = time.Time{}
-				}
-			}
-		case <-tick.C:
-			if fi, err := os.Stat(statePath()); err == nil && fi.ModTime() != last {
-				last = fi.ModTime()
-				draw()
-			}
-		}
-	}
+	uiTree()
 }
 
 // setSession keeps names and session ids one-to-one: a name holds one id, and an id belongs to one name.

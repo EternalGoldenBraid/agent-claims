@@ -1,0 +1,424 @@
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// The ui is a file tree: the directories claims live in, each with its owner. Vim motions move through it,
+// and claims are made, released and renamed on the node under the cursor.
+type row struct {
+	path  string
+	depth int
+}
+
+type treeUI struct {
+	root    string
+	open    map[string]bool
+	cursor  string
+	top     int
+	message string
+	agents  bool
+}
+
+func commonRoot(claims []Claim) string {
+	if len(claims) == 0 {
+		home, _ := os.UserHomeDir()
+		return home
+	}
+	root := normalize(claims[0].Path)
+	for _, c := range claims[1:] {
+		for !covers(root, c.Path) && root != "/" {
+			root = filepath.Dir(root)
+		}
+	}
+	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
+		root = filepath.Dir(root)
+	}
+	return root
+}
+
+func subdirs(dir string, st State) []string {
+	entries, _ := os.ReadDir(dir)
+	var dirs []string
+	for _, e := range entries {
+		p := filepath.Join(dir, e.Name())
+		hidden := strings.HasPrefix(e.Name(), ".")
+		claimed := false
+		for _, c := range st.Claims {
+			if covers(p, c.Path) {
+				claimed = true
+			}
+		}
+		if hidden && !claimed {
+			continue
+		}
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+			dirs = append(dirs, p)
+		}
+	}
+	sort.Strings(dirs)
+	return dirs
+}
+
+func (u *treeUI) rows(st State) []row {
+	var out []row
+	var walk func(p string, depth int)
+	walk = func(p string, depth int) {
+		out = append(out, row{p, depth})
+		if u.open[p] {
+			for _, d := range subdirs(p, st) {
+				walk(d, depth+1)
+			}
+		}
+	}
+	walk(u.root, 0)
+	return out
+}
+
+func (u *treeUI) expandToClaims(st State) {
+	for _, c := range st.Claims {
+		for p := filepath.Dir(normalize(c.Path)); covers(u.root, p); p = filepath.Dir(p) {
+			u.open[p] = true
+			if p == "/" {
+				break
+			}
+		}
+	}
+	u.open[u.root] = true
+}
+
+func (u *treeUI) render(st State, height int) string {
+	rows := u.rows(st)
+	at := 0
+	for i, r := range rows {
+		if r.path == u.cursor {
+			at = i
+		}
+	}
+	room := height - 5
+	if room < 3 {
+		room = 3
+	}
+	if at < u.top {
+		u.top = at
+	}
+	if at >= u.top+room {
+		u.top = at - room + 1
+	}
+	var b strings.Builder
+	b.WriteString("\x1b[2J\x1b[H\x1b[1mClaims\x1b[0m  " + u.root + "\n")
+	if u.agents {
+		b.WriteString("\nAgents\n" + agentTree(st, true) + "\n")
+	} else {
+		now := time.Now()
+		for i := u.top; i < len(rows) && i < u.top+room; i++ {
+			r := rows[i]
+			mark := "▸"
+			if u.open[r.path] {
+				mark = "▾"
+			}
+			name := filepath.Base(r.path)
+			if r.depth == 0 {
+				name = r.path
+			}
+			var direct *Claim
+			for j := range st.Claims {
+				if normalize(st.Claims[j].Path) == r.path {
+					direct = &st.Claims[j]
+				}
+			}
+			owner := ownerOf(st.Claims, r.path)
+			tag := ""
+			switch {
+			case direct != nil:
+				leases := 0
+				for _, l := range st.Leases {
+					if covers(direct.Path, l.Path) && leaseLive(l, now) {
+						leases++
+					}
+				}
+				tag = "  " + st.label(direct.Owner)
+				if leases > 0 {
+					tag += fmt.Sprintf("  (%d lease%s)", leases, map[bool]string{true: "s"}[leases > 1])
+				}
+				tag = dot(direct.Owner, true) + tag
+			case owner != nil:
+				tag = "\x1b[2m" + dot(owner.Owner, true) + "\x1b[0m"
+			default:
+				tag = "\x1b[2m·\x1b[0m"
+			}
+			line := fmt.Sprintf("%s%s %s %s", strings.Repeat("  ", r.depth), mark, name, tag)
+			if r.path == u.cursor {
+				line = "\x1b[7m" + strings.ReplaceAll(line, "\x1b[0m", "\x1b[0m\x1b[7m") + "\x1b[0m"
+			}
+			b.WriteString(line + "\n")
+		}
+	}
+	for _, r := range st.Requests {
+		b.WriteString(fmt.Sprintf("\n  request %d  %s: %s %s -> %s  (a approves, d denies the oldest)", r.ID, r.Agent, r.Op, r.Src, r.Dst))
+	}
+	b.WriteString("\n\n" + u.message + "\n")
+	b.WriteString("\x1b[2mjk hl gg G move  c claim  x release  r rename  e rename all  t agents  q quit\x1b[0m")
+	return b.String()
+}
+
+func termHeight() int {
+	cmd := exec.Command("stty", "size")
+	cmd.Stdin = os.Stdin
+	out, err := cmd.Output()
+	if err == nil {
+		if f := strings.Fields(string(out)); len(f) == 2 {
+			if n, _ := strconv.Atoi(f[0]); n > 0 {
+				return n
+			}
+		}
+	}
+	return 24
+}
+
+func uiTree() {
+	setRaw := func(on bool) {
+		args := []string{"icanon", "echo"}
+		if on {
+			args = []string{"-icanon", "-echo"}
+		}
+		cmd := exec.Command("stty", args...)
+		cmd.Stdin = os.Stdin
+		cmd.Run()
+	}
+	setRaw(true)
+	defer setRaw(false)
+	fmt.Print("\x1b[?25l")
+	defer fmt.Print("\x1b[?25h")
+
+	keys := make(chan byte)
+	// The reader polls instead of blocking, so it can be held off while an editor owns the terminal.
+	var gate sync.Mutex
+	go func() {
+		b := make([]byte, 1)
+		for {
+			gate.Lock()
+			var set syscall.FdSet
+			set.Bits[0] = 1
+			wait := syscall.Timeval{Usec: 100_000}
+			ready, _ := syscall.Select(1, &set, nil, nil, &wait)
+			got := false
+			if ready > 0 {
+				n, err := os.Stdin.Read(b)
+				if err != nil && n == 0 {
+					gate.Unlock()
+					return
+				}
+				got = n > 0
+			}
+			gate.Unlock()
+			if got {
+				keys <- b[0]
+			}
+		}
+	}()
+
+	st, _ := load()
+	u := &treeUI{root: commonRoot(st.Claims), open: map[string]bool{}}
+	u.cursor = u.root
+	u.expandToClaims(st)
+	draw := func() {
+		st, _ = load()
+		fmt.Print(u.render(st, termHeight()))
+	}
+	// readLine is a one-line prompt shown in the message row.
+	readLine := func(prompt string) (string, bool) {
+		var text []byte
+		for {
+			u.message = prompt + string(text) + "▏"
+			draw()
+			k := <-keys
+			switch {
+			case k == '\r' || k == '\n':
+				u.message = ""
+				return strings.TrimSpace(string(text)), true
+			case k == 27 || k == 3:
+				u.message = ""
+				return "", false
+			case k == 127 || k == 8:
+				if len(text) > 0 {
+					text = text[:len(text)-1]
+				}
+			case k >= 32:
+				text = append(text, k)
+			}
+		}
+	}
+	saveState := func(st State) {
+		if err := save(st); err != nil {
+			u.message = err.Error()
+		}
+	}
+	// arrow keys arrive as ESC [ A..D; a lone ESC is ignored
+	arrow := func() byte {
+		select {
+		case k := <-keys:
+			if k == '[' {
+				select {
+				case k = <-keys:
+					return map[byte]byte{'A': 'k', 'B': 'j', 'C': 'l', 'D': 'h'}[k]
+				case <-time.After(50 * time.Millisecond):
+				}
+			}
+		case <-time.After(50 * time.Millisecond):
+		}
+		return 0
+	}
+
+	draw()
+	var last time.Time
+	var pending byte
+	tick := time.NewTicker(500 * time.Millisecond)
+	for {
+		select {
+		case k := <-keys:
+			if k == 27 {
+				k = arrow()
+			}
+			rows := u.rows(st)
+			at := 0
+			for i, r := range rows {
+				if r.path == u.cursor {
+					at = i
+				}
+			}
+			move := func(to int) {
+				if to < 0 {
+					to = 0
+				}
+				if to >= len(rows) {
+					to = len(rows) - 1
+				}
+				u.cursor = rows[to].path
+			}
+			u.message = ""
+			if pending == 'g' {
+				pending = 0
+				if k == 'g' {
+					move(0)
+				}
+				draw()
+				continue
+			}
+			switch k {
+			case 'q', 3:
+				return
+			case 'j':
+				move(at + 1)
+			case 'k':
+				move(at - 1)
+			case 4:
+				move(at + 10)
+			case 21:
+				move(at - 10)
+			case 'G':
+				move(len(rows) - 1)
+			case 'g':
+				pending = 'g'
+			case 'l', '\r':
+				u.open[u.cursor] = true
+			case 'h':
+				if u.open[u.cursor] && u.cursor != u.root {
+					u.open[u.cursor] = false
+				} else if u.cursor != u.root {
+					u.cursor = filepath.Dir(u.cursor)
+				} else if u.root != "/" {
+					u.root = filepath.Dir(u.root)
+					u.open[u.root] = true
+					u.cursor = u.root
+				}
+			case 't':
+				u.agents = !u.agents
+			case 'c':
+				owner, ok := readLine("claim " + u.cursor + " for: ")
+				if ok && owner != "" {
+					if strings.ContainsAny(owner, " \t") {
+						u.message = "no spaces in a name"
+						break
+					}
+					st, _ := load()
+					done := false
+					for i := range st.Claims {
+						if normalize(st.Claims[i].Path) == u.cursor {
+							st.Claims[i].Owner, done = owner, true
+						}
+					}
+					if !done {
+						st.Claims = append(st.Claims, Claim{u.cursor, owner})
+					}
+					saveState(st)
+					u.message = owner + " claims " + u.cursor
+				}
+			case 'x':
+				st, _ := load()
+				for i, c := range st.Claims {
+					if normalize(c.Path) == u.cursor {
+						st.Claims = append(st.Claims[:i], st.Claims[i+1:]...)
+						saveState(st)
+						u.message = "released " + u.cursor
+						break
+					}
+				}
+			case 'r':
+				st, _ := load()
+				c := ownerOf(st.Claims, u.cursor)
+				if c == nil {
+					u.message = "no owner here to rename"
+					break
+				}
+				old := c.Owner
+				now, ok := readLine("rename " + old + " to: ")
+				if ok && now != "" {
+					if err := renameAll(&st, map[string]string{old: now}); err != nil {
+						u.message = err.Error()
+					} else {
+						saveState(st)
+						u.message = old + " is now " + now
+					}
+				}
+			case 'e':
+				gate.Lock()
+				setRaw(false)
+				fmt.Print("\x1b[?25h")
+				st, err := load()
+				if err == nil {
+					_, err = editNames(&st)
+				}
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "\nclaims: %v (press Enter)\n", err)
+					bufio.NewReader(os.Stdin).ReadString('\n')
+				}
+				setRaw(true)
+				fmt.Print("\x1b[?25l")
+				gate.Unlock()
+			case 'a', 'd':
+				if st, err := load(); err == nil && len(st.Requests) > 0 {
+					if err := settleRequest(&st, "", true, st.Requests[0].ID, k == 'a'); err == nil {
+						saveState(st)
+					}
+				}
+			}
+			draw()
+		case <-tick.C:
+			if fi, err := os.Stat(statePath()); err == nil && fi.ModTime() != last {
+				last = fi.ModTime()
+				draw()
+			}
+		}
+	}
+}
