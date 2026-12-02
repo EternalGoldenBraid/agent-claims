@@ -29,7 +29,7 @@ func usage() string {
   start AGENT [--allow P]...   run a new copilot session for AGENT, fenced; then record it with: session
   resume AGENT [ID] [--allow P]...  run copilot --resume <session> for AGENT, fenced (see: session)
   run AGENT [--allow P]... -- CMD   run CMD fenced (Landlock) to AGENT's claims and descendants'
-  ui                    live collapsed view: only claim roots, nested; q to quit
+  ui [--all]            live file tree of the claims under $HOME (--all: everywhere); L shows who may write where; q quits
   list                  all claims and leases
   tree [ROOT] [DEPTH]   coloured directory tree with owners
   check PATH...         exit 1 if ` + me + ` may not edit PATH
@@ -297,7 +297,7 @@ func main() {
 		runFenced(st, append(run, rest...))
 
 	case "ui":
-		ui()
+		ui(args)
 
 	default:
 		fmt.Println(usage())
@@ -465,7 +465,7 @@ func serve(c net.Conn, self, agent string) {
 	enc.Encode(reply{code, out.String(), errb.String()})
 }
 
-func ui() {
+func ui(args []string) {
 	draw := func() {
 		st, _ := load()
 		pend := ""
@@ -481,7 +481,7 @@ func ui() {
 		draw()
 		return
 	}
-	uiTree()
+	uiTree(indexOf(args, "--all") >= 0)
 }
 
 // setSession keeps names and session ids one-to-one: a name holds one id, and an id belongs to one name.

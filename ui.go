@@ -28,11 +28,22 @@ type treeUI struct {
 	top     int
 	message string
 	agents  bool
+	fences  bool
+	all     bool
 }
 
-func commonRoot(claims []Claim) string {
+func commonRoot(claims []Claim, all bool) string {
+	home, _ := os.UserHomeDir()
+	if !all {
+		var inside []Claim
+		for _, c := range claims {
+			if covers(home, c.Path) {
+				inside = append(inside, c)
+			}
+		}
+		claims = inside
+	}
 	if len(claims) == 0 {
-		home, _ := os.UserHomeDir()
 		return home
 	}
 	root := normalize(claims[0].Path)
@@ -105,7 +116,11 @@ func (u *treeUI) render(st State, height int) string {
 			at = i
 		}
 	}
-	room := height - 5
+	var key []string
+	if u.fences {
+		key = legend(st, u.all)
+	}
+	room := height - 5 - len(key)
 	if room < 3 {
 		room = 3
 	}
@@ -140,6 +155,16 @@ func (u *treeUI) render(st State, height int) string {
 			owner := ownerOf(st.Claims, r.path)
 			tag := ""
 			switch {
+			case u.fences:
+				for _, w := range writers(st, r.path, now) {
+					tag += dot(w, true) + " "
+				}
+				if tag == "" {
+					tag = "\x1b[2m·\x1b[0m"
+				}
+				if direct != nil {
+					tag += " " + direct.Owner
+				}
 			case direct != nil:
 				leases := 0
 				for _, l := range st.Leases {
@@ -164,11 +189,14 @@ func (u *treeUI) render(st State, height int) string {
 			b.WriteString(line + "\n")
 		}
 	}
+	if len(key) > 0 {
+		b.WriteString("\nWho may write where (several dots = shared: the owner and its ancestors)\n" + strings.Join(key, "\n") + "\n")
+	}
 	for _, r := range st.Requests {
 		b.WriteString(fmt.Sprintf("\n  request %d  %s: %s %s -> %s  (a approves, d denies the oldest)", r.ID, r.Agent, r.Op, r.Src, r.Dst))
 	}
 	b.WriteString("\n\n" + u.message + "\n")
-	b.WriteString("\x1b[2mjk hl gg G move  c claim  x release  r rename  e rename all  t agents  q quit\x1b[0m")
+	b.WriteString("\x1b[2mjk hl move  c claim  x release  r rename  e rename all  L fences  t agents  q quit\x1b[0m")
 	return b.String()
 }
 
@@ -186,7 +214,7 @@ func termHeight() int {
 	return 24
 }
 
-func uiTree() {
+func uiTree(all bool) {
 	setRaw := func(on bool) {
 		args := []string{"icanon", "echo"}
 		if on {
@@ -229,7 +257,7 @@ func uiTree() {
 	}()
 
 	st, _ := load()
-	u := &treeUI{root: commonRoot(st.Claims), open: map[string]bool{}}
+	u := &treeUI{root: commonRoot(st.Claims, all), open: map[string]bool{}, all: all}
 	u.cursor = u.root
 	u.expandToClaims(st)
 	draw := func() {
@@ -337,13 +365,15 @@ func uiTree() {
 					u.open[u.cursor] = false
 				} else if u.cursor != u.root {
 					u.cursor = filepath.Dir(u.cursor)
-				} else if u.root != "/" {
+				} else if u.root != "/" && (u.all || covers(home(), filepath.Dir(u.root))) {
 					u.root = filepath.Dir(u.root)
 					u.open[u.root] = true
 					u.cursor = u.root
 				}
 			case 't':
 				u.agents = !u.agents
+			case 'L':
+				u.fences = !u.fences
 			case 'c':
 				owner, ok := readLine("claim " + u.cursor + " for: ")
 				if ok && owner != "" {
@@ -421,4 +451,53 @@ func uiTree() {
 			}
 		}
 	}
+}
+
+func home() string {
+	h, _ := os.UserHomeDir()
+	return h
+}
+
+// writers are the agents whose fence reaches a path: the owner of the covering claim, each ancestor of that owner, and live lease holders.
+func writers(st State, path string, now time.Time) []string {
+	c := ownerOf(st.Claims, path)
+	if c == nil {
+		return nil
+	}
+	out := []string{c.Owner}
+	for p, n := st.Agents[c.Owner], 0; p != "" && n < 64; p, n = st.Agents[p], n+1 {
+		out = append(out, p)
+	}
+	for _, l := range st.Leases {
+		if l.Owner == c.Owner && covers(l.Path, path) && leaseLive(l, now) {
+			out = append(out, l.Agent)
+		}
+	}
+	return out
+}
+
+// legend lists every agent with its colour, the claims it owns and the areas it may reach through descendants.
+func legend(st State, all bool) []string {
+	count := map[string]int{}
+	for _, c := range st.Claims {
+		if all || covers(home(), c.Path) {
+			count[c.Owner]++
+		}
+	}
+	names := map[string]bool{}
+	for id := range st.Agents {
+		names[id] = true
+	}
+	for id := range count {
+		names[id] = true
+	}
+	var lines []string
+	for _, id := range sortedKeys(names) {
+		parent := ""
+		if p := st.Agents[id]; p != "" {
+			parent = "  under " + p
+		}
+		lines = append(lines, fmt.Sprintf("%s %s  %d claim(s)%s", dot(id, true), st.label(id), count[id], parent))
+	}
+	return lines
 }
