@@ -575,6 +575,9 @@ func legend(st State, all bool) []string {
 	for id := range count {
 		names[id] = true
 	}
+	for id := range st.Sessions {
+		names[id] = true
+	}
 	var lines []string
 	for _, id := range sortedKeys(names) {
 		parent := ""

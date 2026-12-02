@@ -146,6 +146,9 @@ func agentTree(st State, useColor bool) string {
 	for _, c := range st.Claims {
 		add(c.Owner)
 	}
+	for id := range st.Sessions {
+		add(id)
+	}
 	for _, l := range kids {
 		sort.Strings(l)
 	}
@@ -166,7 +169,11 @@ func agentTree(st State, useColor bool) string {
 			}
 			head, next = prefix+branch, prefix+cont
 		}
-		lines = append(lines, strings.TrimRight(fmt.Sprintf("%s%s %s  %s", head, dot(id, useColor), st.label(id), strings.Join(paths, ", ")), " "))
+		shown := strings.Join(paths, ", ")
+		if len(paths) == 0 && len(kids[id]) == 0 {
+			shown = "no claims: can write nothing but Copilot's own paths"
+		}
+		lines = append(lines, strings.TrimRight(fmt.Sprintf("%s%s %s  %s", head, dot(id, useColor), st.label(id), shown), " "))
 		if depth > 20 {
 			return
 		}
