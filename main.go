@@ -23,7 +23,7 @@ func usage() string {
 	return `claims <command>
   claim PATH [OWNER]    claim PATH as ` + me + `; a human may assign any OWNER
   release PATH          drop your claim on PATH (a human may release any)
-  session AGENT ID      record AGENT's Copilot session id (shown in ui); an agent may set its own
+  session AGENT ID      record AGENT's Copilot session id (shown in ui); one id per name, one name per id
   spawn CHILD PATH...   register CHILD under you and claim each PATH for it (inside your own area)
   start AGENT [--allow P]...   run a new copilot session for AGENT, fenced; then record it with: session
   resume AGENT [ID] [--allow P]...  run copilot --resume <session> for AGENT, fenced (see: session)
@@ -39,6 +39,9 @@ func usage() string {
   approve ID | deny ID  destination's owner or root: run or drop a request
   hook                  git pre-commit check of staged files
   install-hook          write .git/hooks/pre-commit in the current repository
+Resume an existing Copilot session by name:
+  claims resume NAME SESSION-ID     first time: records the id, then resumes
+  claims resume NAME                afterwards: by name alone
 Set AGENT_CLAIMS_ID to act as an agent; without it you are the human.`
 }
 
