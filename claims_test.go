@@ -148,3 +148,20 @@ func TestSpawnMultiplePathsIsAllOrNothing(t *testing.T) {
 		t.Fatalf("got %v, %d claims", err, len(st.Claims))
 	}
 }
+
+func TestSessionsStayOneToOne(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	st := State{}
+	if err := setSession(&st, "a", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := setSession(&st, "b", "s1"); err == nil {
+		t.Fatal("one session id recorded for two names")
+	}
+	if err := setSession(&st, "a", "s2"); err != nil || st.Sessions["a"] != "s2" {
+		t.Fatalf("a name keeps one id, replaced on re-record: %v %v", err, st.Sessions)
+	}
+	if err := setSession(&st, "b", "s1"); err != nil {
+		t.Fatalf("a replaced id is free again: %v", err)
+	}
+}

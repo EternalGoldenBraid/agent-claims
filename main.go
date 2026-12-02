@@ -143,11 +143,7 @@ func main() {
 		if !human && args[0] != me {
 			fail(fmt.Errorf("%s may only set its own session id", me))
 		}
-		if st.Sessions == nil {
-			st.Sessions = map[string]string{}
-		}
-		st.Sessions[args[0]] = args[1]
-		fail2(save(st))
+		fail2(setSession(&st, args[0], args[1]))
 
 	case "list":
 		for _, c := range st.Claims {
@@ -248,11 +244,7 @@ func main() {
 			if !human && args[0] != me {
 				fail(fmt.Errorf("%s may only set its own session id", me))
 			}
-			if st.Sessions == nil {
-				st.Sessions = map[string]string{}
-			}
-			st.Sessions[args[0]] = args[1]
-			fail2(save(st))
+			fail2(setSession(&st, args[0], args[1]))
 			args = append([]string{args[0]}, args[2:]...)
 		}
 		if cmd == "resume" {
@@ -512,4 +504,18 @@ func ui() {
 			}
 		}
 	}
+}
+
+// setSession keeps names and session ids one-to-one: a name holds one id, and an id belongs to one name.
+func setSession(st *State, name, id string) error {
+	for other, have := range st.Sessions {
+		if have == id && other != name {
+			return fmt.Errorf("session %s is already recorded for %s; one session id, one name", id, other)
+		}
+	}
+	if st.Sessions == nil {
+		st.Sessions = map[string]string{}
+	}
+	st.Sessions[name] = id
+	return save(*st)
 }
