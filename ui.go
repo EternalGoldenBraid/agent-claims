@@ -230,13 +230,13 @@ func (u *treeUI) render(st State, height int) string {
 						leases++
 					}
 				}
-				tag = "  " + strings.Join(shared, " + ")
+				tag = " " + strings.Join(shared, " + ")
 				if leases > 0 {
 					tag += fmt.Sprintf("  (%d lease%s)", leases, map[bool]string{true: "s"}[leases > 1])
 				}
-				tag = dot(direct.Owner, true) + tag
+				tag = dots(ownersOf(st.Claims, r.path)) + tag
 			case owner != nil:
-				tag = "\x1b[2m" + dot(owner.Owner, true) + "\x1b[0m"
+				tag = "\x1b[2m" + dots(ownersOf(st.Claims, r.path)) + "\x1b[0m"
 			default:
 				tag = "\x1b[2m·\x1b[0m"
 			}
@@ -613,4 +613,13 @@ func legend(st State, all bool) []string {
 		lines = append(lines, fmt.Sprintf("%s %s  %d claim(s)%s", dot(id, true), st.label(id), count[id], parent))
 	}
 	return lines
+}
+
+// dots draws one coloured block per owner: a shared fence shows the union of its owners' colours.
+func dots(owners []string) string {
+	var s []string
+	for _, o := range owners {
+		s = append(s, dot(o, true))
+	}
+	return strings.Join(s, "")
 }

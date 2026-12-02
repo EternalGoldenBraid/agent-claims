@@ -2,8 +2,8 @@ package main
 
 import (
 	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -73,7 +73,13 @@ func ownerOf(claims []Claim, path string) *Claim {
 
 func color(owner string) string {
 	sum := sha256.Sum256([]byte(owner))
-	return "#" + hex.EncodeToString(sum[:])[:6]
+	// hue from the name, fixed saturation and lightness: every agent gets a distinct, readable colour
+	h := float64(int(sum[0])<<8|int(sum[1])) / 65536
+	f := func(n float64) float64 {
+		k := math.Mod(n+h*12, 12)
+		return 0.65 - 0.35*math.Max(-1, math.Min(math.Min(k-3, 9-k), 1))
+	}
+	return fmt.Sprintf("#%02x%02x%02x", int(f(0)*255), int(f(8)*255), int(f(4)*255))
 }
 
 func isAncestor(agents map[string]string, ancestor, id string) bool {
