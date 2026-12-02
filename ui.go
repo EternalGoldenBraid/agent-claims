@@ -29,6 +29,8 @@ type treeUI struct {
 	message string
 	agents  bool
 	fences  bool
+	fenced  bool
+	cols    int
 	all     bool
 }
 
@@ -88,12 +90,25 @@ func (u *treeUI) rows(st State) []row {
 		out = append(out, row{p, depth})
 		if u.open[p] {
 			for _, d := range subdirs(p, st) {
+				if u.fenced && !inFence(st, d) {
+					continue
+				}
 				walk(d, depth+1)
 			}
 		}
 	}
 	walk(u.root, 0)
 	return out
+}
+
+// inFence is true for a folder inside a claim, or one that leads to a claim.
+func inFence(st State, dir string) bool {
+	for _, c := range st.Claims {
+		if covers(c.Path, dir) || covers(dir, c.Path) {
+			return true
+		}
+	}
+	return false
 }
 
 func (u *treeUI) expandToClaims(st State) {
@@ -120,7 +135,10 @@ func (u *treeUI) render(st State, height int) string {
 	if u.fences {
 		key = legend(st, u.all)
 	}
-	room := height - 5 - len(key)
+	room := height - 7 - len(key)
+	if len(key) > 0 {
+		room--
+	}
 	if room < 3 {
 		room = 3
 	}
@@ -131,7 +149,11 @@ func (u *treeUI) render(st State, height int) string {
 		u.top = at - room + 1
 	}
 	var b strings.Builder
-	b.WriteString("\x1b[2J\x1b[H\x1b[1mClaims\x1b[0m  " + u.root + "\n")
+	view := "all folders"
+	if u.fenced {
+		view = "fenced areas only"
+	}
+	b.WriteString(fmt.Sprintf("\x1b[2J\x1b[H\x1b[1mClaims\x1b[0m  %s  \x1b[2m(%s, %d/%d)\x1b[0m\n", u.root, view, at+1, len(rows)))
 	if u.agents {
 		b.WriteString("\nAgents\n" + agentTree(st, true) + "\n")
 	} else {
@@ -186,32 +208,47 @@ func (u *treeUI) render(st State, height int) string {
 			if r.path == u.cursor {
 				line = "\x1b[7m" + strings.ReplaceAll(line, "\x1b[0m", "\x1b[0m\x1b[7m") + "\x1b[0m"
 			}
+			bar := "\x1b[2m│\x1b[0m"
+			if len(rows) > room {
+				lo := u.top * room / len(rows)
+				hi := (u.top + room) * room / len(rows)
+				if i-u.top >= lo && i-u.top <= hi {
+					bar = "█"
+				}
+			} else {
+				bar = ""
+			}
+			if bar != "" && u.cols > 0 {
+				line += fmt.Sprintf("\x1b[%dG%s", u.cols, bar)
+			}
 			b.WriteString(line + "\n")
 		}
 	}
 	if len(key) > 0 {
-		b.WriteString("\nWho may write where (several dots = shared: the owner and its ancestors)\n" + strings.Join(key, "\n") + "\n")
+		b.WriteString("\nWho may write where (several dots = shared)\n" + strings.Join(key, "\n") + "\n")
 	}
 	for _, r := range st.Requests {
 		b.WriteString(fmt.Sprintf("\n  request %d  %s: %s %s -> %s  (a approves, d denies the oldest)", r.ID, r.Agent, r.Op, r.Src, r.Dst))
 	}
 	b.WriteString("\n\n" + u.message + "\n")
-	b.WriteString("\x1b[2mjk hl move  c claim  x release  r rename  e rename all  L fences  t agents  q quit\x1b[0m")
+	b.WriteString("\x1b[2mjk hl gg G move   c claim  x release  r rename  e rename all\nf fenced/all  L fences  t agents  q quit\x1b[0m")
 	return b.String()
 }
 
-func termHeight() int {
+func termSize() (int, int) {
 	cmd := exec.Command("stty", "size")
 	cmd.Stdin = os.Stdin
 	out, err := cmd.Output()
 	if err == nil {
 		if f := strings.Fields(string(out)); len(f) == 2 {
-			if n, _ := strconv.Atoi(f[0]); n > 0 {
-				return n
+			h, _ := strconv.Atoi(f[0])
+			w, _ := strconv.Atoi(f[1])
+			if h > 0 && w > 0 {
+				return h, w
 			}
 		}
 	}
-	return 24
+	return 24, 80
 }
 
 func uiTree(all bool) {
@@ -262,7 +299,9 @@ func uiTree(all bool) {
 	u.expandToClaims(st)
 	draw := func() {
 		st, _ = load()
-		fmt.Print(u.render(st, termHeight()))
+		h, w := termSize()
+		u.cols = w
+		fmt.Print(u.render(st, h))
 	}
 	// readLine is a one-line prompt shown in the message row.
 	readLine := func(prompt string) (string, bool) {
@@ -372,6 +411,9 @@ func uiTree(all bool) {
 				}
 			case 't':
 				u.agents = !u.agents
+			case 'f':
+				u.fenced = !u.fenced
+				u.message = map[bool]string{true: "showing only fenced areas", false: "showing all folders"}[u.fenced]
 			case 'L':
 				u.fences = !u.fences
 			case 'c':
