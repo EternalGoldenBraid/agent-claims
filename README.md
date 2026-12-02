@@ -45,3 +45,7 @@ hook is advisory. See the design for limits.
 Next: leases as relaunch, a handoff command, a web view, network fencing.
 
     go test ./... && CGO_ENABLED=0 go build -o claims .
+
+## Shared fences
+
+Several agents may own the same folder: `claims share PATH AGENT` (an owner or the human) adds AGENT to the claim on PATH. All co-owners get the same write access and may grant leases there. `claims resume` / `start` on an agent without a claim, launched inside another agent's claim, asks `Share that fence? [y/N]` (refuses non-interactively). In `claims ui`, `s` shares the folder under the cursor; `x` releases every claim on it.

@@ -196,16 +196,39 @@ func TestRenameAll(t *testing.T) {
 func TestEnsureClaimOnResume(t *testing.T) {
 	t.Setenv("AGENT_CLAIMS_STATE", t.TempDir()+"/s.json")
 	st := State{Claims: []Claim{{"/w/other", "o"}}}
-	if ok, err := ensureClaim(&st, "k", "/w/proj"); !ok || err != nil || ownerOf(st.Claims, "/w/proj").Owner != "k" {
+	if ok, _, err := ensureClaim(&st, "k", "/w/proj"); !ok || err != nil || ownerOf(st.Claims, "/w/proj").Owner != "k" {
 		t.Fatalf("not claimed: %v %v", ok, err)
 	}
-	if ok, _ := ensureClaim(&st, "k", "/w/elsewhere"); ok {
+	if ok, _, _ := ensureClaim(&st, "k", "/w/elsewhere"); ok {
 		t.Fatal("an agent with a claim must not get another")
 	}
-	if _, err := ensureClaim(&st, "n", "/w/other/sub"); err == nil {
-		t.Fatal("claimed inside someone else's area")
+	ok, conflict, err := ensureClaim(&st, "n", "/w/other/sub")
+	if ok || err != nil || conflict == nil || conflict.Owner != "o" {
+		t.Fatalf("a folder inside someone's claim must be reported: %v %v %v", ok, conflict, err)
 	}
-	if _, err := ensureClaim(&st, "n", "/"); err == nil {
+	if _, _, err := ensureClaim(&st, "n", "/"); err == nil {
 		t.Fatal("claimed the root")
+	}
+}
+
+func TestSharedClaimIsOneFence(t *testing.T) {
+	st := State{Claims: []Claim{{"/w/h", "a"}}, Agents: map[string]string{"a": ""}}
+	if err := shareClaim(&st, "/w/h", "b"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for _, who := range []string{"a", "b"} {
+		if !check(st, who, "/w/h/docs/x.md", now).Allowed {
+			t.Fatalf("%s may not write in the shared fence", who)
+		}
+		if got := fenceFor(st, who); len(got) != 1 || got[0] != "/w/h" {
+			t.Fatalf("%s fence %v", who, got)
+		}
+	}
+	if check(st, "c", "/w/h/x", now).Allowed {
+		t.Fatal("a stranger got in")
+	}
+	if shareClaim(&st, "/w/none", "b") == nil {
+		t.Fatal("shared a folder nobody claimed")
 	}
 }

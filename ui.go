@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -202,9 +203,11 @@ func (u *treeUI) render(st State, height int) string {
 				name = r.path
 			}
 			var direct *Claim
+			var shared []string
 			for j := range st.Claims {
 				if normalize(st.Claims[j].Path) == r.path {
 					direct = &st.Claims[j]
+					shared = append(shared, st.label(st.Claims[j].Owner))
 				}
 			}
 			owner := ownerOf(st.Claims, r.path)
@@ -218,7 +221,7 @@ func (u *treeUI) render(st State, height int) string {
 					tag = "\x1b[2m·\x1b[0m"
 				}
 				if direct != nil {
-					tag += " " + direct.Owner
+					tag += " " + strings.Join(shared, " + ")
 				}
 			case direct != nil:
 				leases := 0
@@ -227,7 +230,7 @@ func (u *treeUI) render(st State, height int) string {
 						leases++
 					}
 				}
-				tag = "  " + st.label(direct.Owner)
+				tag = "  " + strings.Join(shared, " + ")
 				if leases > 0 {
 					tag += fmt.Sprintf("  (%d lease%s)", leases, map[bool]string{true: "s"}[leases > 1])
 				}
@@ -264,7 +267,7 @@ func (u *treeUI) render(st State, height int) string {
 		b.WriteString(fmt.Sprintf("\n  request %d  %s: %s %s -> %s  (a approves, d denies the oldest)", r.ID, r.Agent, r.Op, r.Src, r.Dst))
 	}
 	b.WriteString("\n\n" + u.message + "\n")
-	b.WriteString("\x1b[2mjk hl gg G move   c claim  x release  r rename  e rename all\nf fenced/all  L open claims  H close  v who writes  t agents  q quit\x1b[0m")
+	b.WriteString("\x1b[2mjk hl gg G move   c claim  s share  x release  r rename  e rename all\nf fenced/all  L open claims  H close  v who writes  t agents  q quit\x1b[0m")
 	return b.String()
 }
 
@@ -478,15 +481,33 @@ func uiTree(all bool) {
 					saveState(st)
 					u.message = owner + " claims " + u.cursor
 				}
+			case 's':
+				st, _ := load()
+				if !ownerAt(st, u.cursor) {
+					u.message = "no claim on this exact folder to share"
+					break
+				}
+				who, ok := readLine("share " + u.cursor + " with: ")
+				if ok && who != "" {
+					if err := shareClaim(&st, u.cursor, who); err != nil {
+						u.message = err.Error()
+					} else {
+						saveState(st)
+						u.message = "shared with " + who
+					}
+				}
 			case 'x':
 				st, _ := load()
-				for i, c := range st.Claims {
-					if normalize(c.Path) == u.cursor {
-						st.Claims = append(st.Claims[:i], st.Claims[i+1:]...)
-						saveState(st)
-						u.message = "released " + u.cursor
-						break
+				var kept []Claim
+				for _, c := range st.Claims {
+					if normalize(c.Path) != u.cursor {
+						kept = append(kept, c)
 					}
+				}
+				if len(kept) != len(st.Claims) {
+					st.Claims = kept
+					saveState(st)
+					u.message = "released " + u.cursor
 				}
 			case 'r':
 				st, _ := load()
@@ -544,17 +565,22 @@ func home() string {
 
 // writers are the agents whose fence reaches a path: the owner of the covering claim, each ancestor of that owner, and live lease holders.
 func writers(st State, path string, now time.Time) []string {
-	c := ownerOf(st.Claims, path)
-	if c == nil {
-		return nil
+	owners := ownersOf(st.Claims, path)
+	var out []string
+	add := func(id string) {
+		if !slices.Contains(out, id) {
+			out = append(out, id)
+		}
 	}
-	out := []string{c.Owner}
-	for p, n := st.Agents[c.Owner], 0; p != "" && n < 64; p, n = st.Agents[p], n+1 {
-		out = append(out, p)
-	}
-	for _, l := range st.Leases {
-		if l.Owner == c.Owner && covers(l.Path, path) && leaseLive(l, now) {
-			out = append(out, l.Agent)
+	for _, o := range owners {
+		add(o)
+		for p, n := st.Agents[o], 0; p != "" && n < 64; p, n = st.Agents[p], n+1 {
+			add(p)
+		}
+		for _, l := range st.Leases {
+			if l.Owner == o && covers(l.Path, path) && leaseLive(l, now) {
+				add(l.Agent)
+			}
 		}
 	}
 	return out

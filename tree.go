@@ -68,7 +68,20 @@ func tree(claims []Claim, root string, depth int, useColor bool) string {
 
 // Collapsed view: only claim roots, nested by containment, with live leases.
 func roots(st State, useColor bool, now time.Time) string {
-	sorted := append([]Claim(nil), st.Claims...)
+	// claims on the same folder are one shared fence: one line, owners joined with " + "
+	var sorted []Claim
+	for _, c := range st.Claims {
+		merged := false
+		for i := range sorted {
+			if normalize(sorted[i].Path) == normalize(c.Path) {
+				sorted[i].Owner += " + " + c.Owner
+				merged = true
+			}
+		}
+		if !merged {
+			sorted = append(sorted, c)
+		}
+	}
 	sort.SliceStable(sorted, func(i, j int) bool {
 		return len(normalize(sorted[i].Path)) < len(normalize(sorted[j].Path))
 	})
@@ -115,7 +128,7 @@ func roots(st State, useColor bool, now time.Time) string {
 			}
 			head, next = prefix+branch, prefix+cont
 		}
-		lines = append(lines, fmt.Sprintf("%s%s %s  %s%s", head, dot(c.Owner, useColor), c.Path, st.label(c.Owner), lease))
+		lines = append(lines, fmt.Sprintf("%s%s %s  %s%s", head, dot(strings.Split(c.Owner, " + ")[0], useColor), c.Path, st.label(c.Owner), lease))
 		for k, child := range kids[i] {
 			line(child, next, k == len(kids[i])-1, false)
 		}

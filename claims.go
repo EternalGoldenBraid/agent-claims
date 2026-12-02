@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -103,28 +104,48 @@ func leaseLive(l Lease, now time.Time) bool {
 // An agent may edit a path it owns, or one owned by a descendant. Siblings and
 // cousins may not; a lease is the only way in for them.
 func check(st State, agent, path string, now time.Time) Decision {
-	c := ownerOf(st.Claims, path)
-	if c == nil {
+	owners := ownersOf(st.Claims, path)
+	if len(owners) == 0 {
 		return Decision{true, "", "unclaimed"}
 	}
-	if c.Owner == agent {
-		return Decision{true, c.Owner, "owner"}
-	}
-	if isAncestor(st.Agents, agent, c.Owner) {
-		return Decision{true, c.Owner, "ancestor"}
-	}
-	for _, l := range st.Leases {
-		if l.Owner == c.Owner && l.Agent == agent && covers(l.Path, path) && leaseLive(l, now) {
-			return Decision{true, c.Owner, "lease"}
+	for _, o := range owners {
+		if o == agent {
+			return Decision{true, o, "owner"}
 		}
 	}
-	return Decision{false, c.Owner, fmt.Sprintf("%s belongs to %s; ask them to make the change or grant a lease", path, c.Owner)}
+	for _, o := range owners {
+		if isAncestor(st.Agents, agent, o) {
+			return Decision{true, o, "ancestor"}
+		}
+	}
+	for _, o := range owners {
+		for _, l := range st.Leases {
+			if l.Owner == o && l.Agent == agent && covers(l.Path, path) && leaseLive(l, now) {
+				return Decision{true, o, "lease"}
+			}
+		}
+	}
+	return Decision{false, owners[0], fmt.Sprintf("%s belongs to %s; ask them to make the change or grant a lease", path, strings.Join(owners, " + "))}
+}
+
+// ownersOf lists everyone sharing the covering claim of a path: claims on the same longest-matching folder.
+func ownersOf(claims []Claim, path string) []string {
+	best := ownerOf(claims, path)
+	if best == nil {
+		return nil
+	}
+	var out []string
+	for _, c := range claims {
+		if normalize(c.Path) == normalize(best.Path) {
+			out = append(out, c.Owner)
+		}
+	}
+	return out
 }
 
 // Only the owner of the covering claim may grant a lease.
 func grant(st *State, owner, agent, path string, minutes int, now time.Time) error {
-	c := ownerOf(st.Claims, path)
-	if c == nil || c.Owner != owner {
+	if !slices.Contains(ownersOf(st.Claims, path), owner) {
 		return fmt.Errorf("%s does not own %s", owner, path)
 	}
 	until := now.Add(time.Duration(minutes) * time.Minute).UTC().Format(time.RFC3339)
@@ -171,25 +192,51 @@ func spawn(st *State, parent, child string, paths ...string) error {
 	return nil
 }
 
+// shareClaim adds agent as a co-owner of the claim on path: same folder, same fence.
+func shareClaim(st *State, path, agent string) error {
+	path = normalize(path)
+	found := false
+	for _, c := range st.Claims {
+		if normalize(c.Path) == path {
+			found = true
+			if c.Owner == agent {
+				return nil
+			}
+		}
+	}
+	if !found {
+		return fmt.Errorf("no claim on %s to share (share the folder a claim was made on)", path)
+	}
+	st.Claims = append(st.Claims, Claim{path, agent})
+	if st.Agents == nil {
+		st.Agents = map[string]string{}
+	}
+	if _, ok := st.Agents[agent]; !ok {
+		st.Agents[agent] = ""
+	}
+	return nil
+}
+
 // ensureClaim gives a resumed or started agent the folder it is launched from when it owns nothing yet, so
-// its fence is never empty. It refuses a folder that already belongs to someone else, and home or root.
-func ensureClaim(st *State, agent, dir string) (bool, error) {
+// its fence is never empty. A folder inside someone else's claim is returned as a conflict (the caller may
+// share it); home or root is refused as too broad.
+func ensureClaim(st *State, agent, dir string) (claimed bool, conflict *Claim, err error) {
 	for _, c := range st.Claims {
 		if c.Owner == agent {
-			return false, nil
+			return false, nil, nil
 		}
 	}
 	for id, parent := range st.Agents {
 		if parent == agent && id != agent {
-			return false, nil // a parent's fence is its children's claims
+			return false, nil, nil // a parent's fence is its children's claims
 		}
 	}
 	dir = normalize(dir)
 	if home, _ := os.UserHomeDir(); dir == home || dir == "/" {
-		return false, fmt.Errorf("%s owns no claim and %s is too broad to claim for it; cd into its project or run: claims claim PATH %s", agent, dir, agent)
+		return false, nil, fmt.Errorf("%s owns no claim and %s is too broad to claim for it; cd into its project or run: claims claim PATH %s", agent, dir, agent)
 	}
 	if c := ownerOf(st.Claims, dir); c != nil {
-		return false, fmt.Errorf("%s owns no claim and %s lies inside %s's %s; claim a folder explicitly: claims claim PATH %s", agent, dir, c.Owner, c.Path, agent)
+		return false, c, nil
 	}
 	st.Claims = append(st.Claims, Claim{dir, agent})
 	if st.Agents == nil {
@@ -198,5 +245,5 @@ func ensureClaim(st *State, agent, dir string) (bool, error) {
 	if _, ok := st.Agents[agent]; !ok {
 		st.Agents[agent] = ""
 	}
-	return true, save(*st)
+	return true, nil, save(*st)
 }

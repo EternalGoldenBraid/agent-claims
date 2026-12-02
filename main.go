@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -10,18 +11,20 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 )
 
-var forwarded = map[string]bool{"session": true, "claim": true, "spawn": true, "release": true, "list": true, "check": true, "grant": true, "request": true, "requests": true, "approve": true, "deny": true, "owner": true}
+var forwarded = map[string]bool{"share": true, "session": true, "claim": true, "spawn": true, "release": true, "list": true, "check": true, "grant": true, "request": true, "requests": true, "approve": true, "deny": true, "owner": true}
 
 func usage() string {
 	me := whoami()
 	return `claims <command>
   claim PATH [OWNER]    claim PATH as ` + me + `; a human may assign any OWNER
+  share PATH AGENT      add AGENT to the claim on PATH: one fence, several agents (an owner or the human)
   release PATH          drop your claim on PATH (a human may release any)
   rename [OLD NEW]      human only; no arguments opens all names in $EDITOR (batch edit); also e in ui
   session AGENT ID      record AGENT's Copilot session id (shown in ui); one id per name, one name per id
@@ -45,6 +48,15 @@ Resume an existing Copilot session by name:
   claims resume NAME SESSION-ID     first time: records the id, then resumes
   claims resume NAME                afterwards: by name alone
 Set AGENT_CLAIMS_ID to act as an agent; without it you are the human.`
+}
+
+func askYes(question string) bool {
+	if !isTTY() {
+		return false
+	}
+	fmt.Print(question)
+	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "y")
 }
 
 func fail(err error) {
@@ -118,14 +130,27 @@ func main() {
 	case "release":
 		need(args, 1)
 		path := normalize(args[0])
-		for i, c := range st.Claims {
-			if c.Path == path && (c.Owner == me || human) {
-				st.Claims = append(st.Claims[:i], st.Claims[i+1:]...)
-				fail2(save(st))
-				return
+		var kept []Claim
+		for _, c := range st.Claims {
+			if !(normalize(c.Path) == path && (c.Owner == me || human)) {
+				kept = append(kept, c)
 			}
 		}
-		fail(fmt.Errorf("%s holds no claim on %s", me, path))
+		if len(kept) == len(st.Claims) {
+			fail(fmt.Errorf("%s holds no claim on %s", me, path))
+		}
+		st.Claims = kept
+		fail2(save(st))
+
+	case "share":
+		need(args, 2)
+		path := normalize(args[0])
+		if !human && !slices.Contains(ownersOf(st.Claims, path), me) {
+			fail(fmt.Errorf("only an owner of %s (or the human) may share it", path))
+		}
+		fail2(shareClaim(&st, path, args[1]))
+		fail2(save(st))
+		fmt.Printf("%s shares %s with %s\n", strings.Join(ownersOf(st.Claims, path), " + "), path, args[1])
 
 	case "spawn":
 		need(args, 2)
@@ -287,8 +312,16 @@ func main() {
 		}
 		if human {
 			cwd, _ := os.Getwd()
-			claimed, err := ensureClaim(&st, args[0], cwd)
+			claimed, conflict, err := ensureClaim(&st, args[0], cwd)
 			fail2(err)
+			if conflict != nil {
+				if !askYes(fmt.Sprintf("%s owns no claim, and %s lies inside %s's %s.\nShare that fence with %s (same folder, same write access)? [y/N] ", args[0], normalize(cwd), st.label(conflict.Owner), conflict.Path, args[0])) {
+					fail(fmt.Errorf("%s has no fence here; run: claims share %s %s", args[0], conflict.Path, args[0]))
+				}
+				fail2(shareClaim(&st, conflict.Path, args[0]))
+				fail2(save(st))
+				fmt.Printf("%s now shares %s\n", args[0], conflict.Path)
+			}
 			if claimed {
 				fmt.Printf("%s had no claim: claimed %s for it\n", args[0], normalize(cwd))
 			}
