@@ -29,6 +29,7 @@ func usage() string {
   start AGENT [--allow P]...   run a new copilot session for AGENT, fenced; then record it with: session
   resume AGENT [ID] [--allow P]...  run copilot --resume <session> for AGENT, fenced (see: session)
   run AGENT [--allow P]... -- CMD   run CMD fenced (Landlock) to AGENT's claims and descendants'
+  log [N]               the last N (40) recorded commands and state changes
   ui [--all]            live file tree of the claims under $HOME (--all: everywhere); L shows who may write where; q quits
   list                  all claims and leases
   tree [ROOT] [DEPTH]   coloured directory tree with owners
@@ -47,6 +48,7 @@ Set AGENT_CLAIMS_ID to act as an agent; without it you are the human.`
 }
 
 func fail(err error) {
+	logEvent(map[string]any{"event": "error", "error": err.Error()})
 	fmt.Fprintf(os.Stderr, "claims: %v\n", err)
 	os.Exit(1)
 }
@@ -62,6 +64,9 @@ func main() {
 		return
 	}
 	cmd, args := os.Args[1], os.Args[2:]
+	if cmd != "__fence" && cmd != "ui" && cmd != "log" {
+		logRun(cmd, args)
+	}
 
 	if cmd == "__fence" { // internal: apply the fence, then exec
 		sep := indexOf(args, "--")
@@ -163,6 +168,13 @@ func main() {
 		fail2(renameAll(&st, map[string]string{args[0]: args[1]}))
 		fail2(save(st))
 		fmt.Printf("%s is now %s; a session already running keeps AGENT_CLAIMS_ID=%s until it is resumed\n", args[0], args[1], args[0])
+
+	case "log":
+		n := 40
+		if len(args) > 0 {
+			n, _ = strconv.Atoi(args[0])
+		}
+		showLog(n)
 
 	case "list":
 		for _, c := range st.Claims {

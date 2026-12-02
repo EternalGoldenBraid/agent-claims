@@ -52,6 +52,7 @@ func load() (State, error) {
 }
 
 func save(st State) error {
+	logEvent(map[string]any{"event": "saved", "claims": len(st.Claims), "agents": len(st.Agents), "sessions": len(st.Sessions)})
 	p := statePath()
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
