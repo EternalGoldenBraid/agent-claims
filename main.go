@@ -328,7 +328,7 @@ func main() {
 		}
 		home, _ := os.UserHomeDir()
 		// What Copilot itself needs to write. ~/.config is left out on purpose: the claim state lives there.
-		defaults := []string{filepath.Join(home, ".copilot"), filepath.Join(home, ".cache"),
+		defaults := []string{filepath.Join(home, ".copilot"), filepath.Join(home, ".cache"), filepath.Join(home, ".npm"), // shared package cache: MCP servers started with npx need it
 			filepath.Join(home, ".local", "state"), filepath.Join(home, ".local", "share", "agent-doc-review"),
 			filepath.Join(home, ".agent-mesh")} // the mesh database: an agent that cannot write it cannot register or hear messages
 		if g := os.Getenv("GH_CONFIG_DIR"); g != "" {
