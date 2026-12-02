@@ -26,7 +26,7 @@ func usage() string {
   session AGENT ID      record AGENT's Copilot session id (shown in ui); an agent may set its own
   spawn CHILD PATH...   register CHILD under you and claim each PATH for it (inside your own area)
   start AGENT [--allow P]...   run a new copilot session for AGENT, fenced; then record it with: session
-  resume AGENT [--allow P]...  run copilot --resume <session> for AGENT, fenced (see: session)
+  resume AGENT [ID] [--allow P]...  run copilot --resume <session> for AGENT, fenced (see: session)
   run AGENT [--allow P]... -- CMD   run CMD fenced (Landlock) to AGENT's claims and descendants'
   ui                    live collapsed view: only claim roots, nested; q to quit
   list                  all claims and leases
@@ -243,6 +243,18 @@ func main() {
 	case "resume", "start":
 		need(args, 1)
 		copilot := []string{"copilot"}
+		if cmd == "resume" && len(args) > 1 && !strings.HasPrefix(args[1], "-") {
+			// claims resume NAME SESSION-ID: record the id once, then resume by name
+			if !human && args[0] != me {
+				fail(fmt.Errorf("%s may only set its own session id", me))
+			}
+			if st.Sessions == nil {
+				st.Sessions = map[string]string{}
+			}
+			st.Sessions[args[0]] = args[1]
+			fail2(save(st))
+			args = append([]string{args[0]}, args[2:]...)
+		}
 		if cmd == "resume" {
 			id := st.Sessions[args[0]]
 			if id == "" {
