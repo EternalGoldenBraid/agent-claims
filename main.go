@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -23,6 +25,7 @@ func usage() string {
 	return `claims <command>
   claim PATH [OWNER]    claim PATH as ` + me + `; a human may assign any OWNER
   release PATH          drop your claim on PATH (a human may release any)
+  rename [OLD NEW]      human only; no arguments opens all names in $EDITOR (batch edit); also e in ui
   session AGENT ID      record AGENT's Copilot session id (shown in ui); one id per name, one name per id
   spawn CHILD PATH...   register CHILD under you and claim each PATH for it (inside your own area)
   start AGENT [--allow P]...   run a new copilot session for AGENT, fenced; then record it with: session
@@ -147,6 +150,21 @@ func main() {
 			fail(fmt.Errorf("%s may only set its own session id", me))
 		}
 		fail2(setSession(&st, args[0], args[1]))
+
+	case "rename":
+		if !human {
+			fail(fmt.Errorf("only the human renames agents; a running agent keeps the name it was started with"))
+		}
+		if len(args) == 0 {
+			n, err := editNames(&st)
+			fail2(err)
+			fmt.Printf("%d renamed\n", n)
+			break
+		}
+		need(args, 2)
+		fail2(renameAll(&st, map[string]string{args[0]: args[1]}))
+		fail2(save(st))
+		fmt.Printf("%s is now %s; a session already running keeps AGENT_CLAIMS_ID=%s until it is resumed\n", args[0], args[1], args[0])
 
 	case "list":
 		for _, c := range st.Claims {
@@ -459,7 +477,7 @@ func ui() {
 		if pend != "" {
 			pend = "\n\nPending requests (a approves, d denies the oldest):" + pend
 		}
-		fmt.Print("\x1b[2J\x1b[H" + "Agents\n" + agentTree(st, isTTY()) + "\n\nClaims\n" + roots(st, isTTY(), time.Now()) + pend + "\n\nq quits\n")
+		fmt.Print("\x1b[2J\x1b[H" + "Agents\n" + agentTree(st, isTTY()) + "\n\nClaims\n" + roots(st, isTTY(), time.Now()) + pend + "\n\ne renames agents in $EDITOR, q quits\n")
 	}
 	draw()
 	if !isTTY() {
@@ -475,13 +493,29 @@ func ui() {
 	}
 	defer restore()
 	keys := make(chan byte)
+	// The reader polls instead of blocking, so it can be held off while an editor owns the terminal.
+	var gate sync.Mutex
 	go func() {
 		b := make([]byte, 1)
 		for {
-			if _, err := os.Stdin.Read(b); err != nil {
-				return
+			gate.Lock()
+			var set syscall.FdSet
+			set.Bits[0] = 1
+			wait := syscall.Timeval{Usec: 100_000}
+			ready, _ := syscall.Select(1, &set, nil, nil, &wait)
+			got := false
+			if ready > 0 {
+				n, err := os.Stdin.Read(b)
+				if err != nil && n == 0 {
+					gate.Unlock()
+					return
+				}
+				got = n > 0
 			}
-			keys <- b[0]
+			gate.Unlock()
+			if got {
+				keys <- b[0]
+			}
 		}
 	}()
 	var last time.Time
@@ -491,6 +525,23 @@ func ui() {
 		case k := <-keys:
 			if k == 'q' || k == 3 {
 				return
+			}
+			if k == 'e' || k == 'r' {
+				gate.Lock()
+				restore()
+				st, err := load()
+				if err == nil {
+					_, err = editNames(&st)
+				}
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "\nclaims: %v (press Enter)\n", err)
+					bufio.NewReader(os.Stdin).ReadString('\n')
+				}
+				raw := exec.Command("stty", "-icanon", "-echo")
+				raw.Stdin = os.Stdin
+				raw.Run()
+				gate.Unlock()
+				last = time.Time{}
 			}
 			if k == 'a' || k == 'd' {
 				if st, err := load(); err == nil && len(st.Requests) > 0 {

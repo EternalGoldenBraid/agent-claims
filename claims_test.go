@@ -165,3 +165,30 @@ func TestSessionsStayOneToOne(t *testing.T) {
 		t.Fatalf("a replaced id is free again: %v", err)
 	}
 }
+
+func TestRenameAll(t *testing.T) {
+	st := State{
+		Claims:   []Claim{{Path: "/a", Owner: "x"}, {Path: "/b", Owner: "y"}},
+		Leases:   []Lease{{Owner: "x", Agent: "y", Path: "/a"}},
+		Agents:   map[string]string{"x": "", "y": "x"},
+		Sessions: map[string]string{"x": "s1"},
+		Requests: []Request{{ID: 1, Agent: "y"}},
+	}
+	// a swap needs the simultaneous form
+	if err := renameAll(&st, map[string]string{"x": "y", "y": "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if st.Claims[0].Owner != "y" || st.Claims[1].Owner != "x" || st.Agents["x"] != "y" || st.Agents["y"] != "" ||
+		st.Sessions["y"] != "s1" || st.Leases[0].Owner != "y" || st.Leases[0].Agent != "x" || st.Requests[0].Agent != "x" {
+		t.Fatalf("not applied everywhere: %+v", st)
+	}
+	before := st.Claims[0].Owner
+	for _, bad := range []map[string]string{{"x": "z", "y": "z"}, {"x": "has space"}, {"nobody": "q"}, {"x": ""}} {
+		if renameAll(&st, bad) == nil {
+			t.Fatalf("accepted %v", bad)
+		}
+	}
+	if st.Claims[0].Owner != before {
+		t.Fatal("a refused rename changed state")
+	}
+}

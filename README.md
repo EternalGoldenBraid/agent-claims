@@ -20,6 +20,7 @@ Design and decisions: [docs/design.md](docs/design.md).
     claims session NAME SESSION-ID         # show the session id next to the agent in the ui
     claims resume NAME [SESSION-ID] [--allow P]...  # with an id: record it for NAME first, then resume by name alone; copilot --resume <session>, fenced; writes ~/.copilot, caches, ~/.agent-mesh
     claims ui                              # live agent tree (parent → child) and claim roots
+    claims rename [OLD NEW]                # human only; no arguments: all names in $EDITOR (batch edit, e in ui)
     claims install-hook                    # git pre-commit check (advisory)
     claims grant sim@gpu /path 30          # owner lease (relaunch to take effect)
     claims owner PATH                      # who to message first; `root` means file a request
