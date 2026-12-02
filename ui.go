@@ -111,6 +111,39 @@ func inFence(st State, dir string) bool {
 	return false
 }
 
+// revealClaims opens every folder under dir that leads to a claim, and stops at the claimed folders themselves,
+// so the contents of a claimed area (and unclaimed folders) stay closed. It returns how many claims it reached.
+func (u *treeUI) revealClaims(st State, dir string) int {
+	n := 0
+	var walk func(p string)
+	walk = func(p string) {
+		u.open[p] = true
+		for _, d := range subdirs(p, st) {
+			switch {
+			case ownerAt(st, d):
+				n++
+			case inFence(st, d):
+				walk(d)
+			}
+		}
+	}
+	if ownerOf(st.Claims, dir) != nil {
+		return 0
+	}
+	walk(dir)
+	return n
+}
+
+// ownerAt is true when a claim sits exactly on dir.
+func ownerAt(st State, dir string) bool {
+	for _, c := range st.Claims {
+		if normalize(c.Path) == dir {
+			return true
+		}
+	}
+	return false
+}
+
 func (u *treeUI) expandToClaims(st State) {
 	for _, c := range st.Claims {
 		for p := filepath.Dir(normalize(c.Path)); covers(u.root, p); p = filepath.Dir(p) {
@@ -231,7 +264,7 @@ func (u *treeUI) render(st State, height int) string {
 		b.WriteString(fmt.Sprintf("\n  request %d  %s: %s %s -> %s  (a approves, d denies the oldest)", r.ID, r.Agent, r.Op, r.Src, r.Dst))
 	}
 	b.WriteString("\n\n" + u.message + "\n")
-	b.WriteString("\x1b[2mjk hl gg G move   c claim  x release  r rename  e rename all\nf fenced/all  L fences  t agents  q quit\x1b[0m")
+	b.WriteString("\x1b[2mjk hl gg G move   c claim  x release  r rename  e rename all\nf fenced/all  L open claims  H close  v who writes  t agents  q quit\x1b[0m")
 	return b.String()
 }
 
@@ -415,6 +448,15 @@ func uiTree(all bool) {
 				u.fenced = !u.fenced
 				u.message = map[bool]string{true: "showing only fenced areas", false: "showing all folders"}[u.fenced]
 			case 'L':
+				n := u.revealClaims(st, u.cursor)
+				u.message = fmt.Sprintf("opened down to %d claim(s) under here", n)
+			case 'H':
+				for p := range u.open {
+					if p != u.cursor && covers(u.cursor, p) {
+						delete(u.open, p)
+					}
+				}
+			case 'v':
 				u.fences = !u.fences
 			case 'c':
 				owner, ok := readLine("claim " + u.cursor + " for: ")
