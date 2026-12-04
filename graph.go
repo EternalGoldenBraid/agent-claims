@@ -96,15 +96,22 @@ func claimGraph(st State, root string, all bool) *gnode {
 }
 
 func (n *gnode) texts(st State) (string, string) {
-	var names []string
-	for _, o := range n.owners {
-		names = append(names, o)
+	owner := "unclaimed"
+	if len(n.owners) > 0 {
+		owner = strings.Repeat("x", n.ownerLen())
 	}
-	owner := strings.Join(names, " + ")
-	if owner == "" {
-		owner = "unclaimed"
+	return clip(n.label, graphMaxTxt), owner
+}
+
+func (n *gnode) ownerLen() int {
+	l := 0
+	for i, o := range n.owners {
+		if i > 0 {
+			l += 3
+		}
+		l += utf8.RuneCountInString(clip(o, graphMaxTxt))
 	}
-	return clip(n.label, graphMaxTxt), clip(owner, graphMaxTxt)
+	return l
 }
 
 func (n *gnode) boxWidth(st State) int {
@@ -164,35 +171,57 @@ func (c canvas) text(x, y int, s, sty string) {
 	}
 }
 
+// segStyle colours column x of a w-wide box: a shared claim splits the box into one band per owner.
+func (n *gnode) segStyle(x, w int) string {
+	if len(n.owners) == 0 {
+		return graphDim
+	}
+	return rgb(n.owners[min(len(n.owners)-1, x*len(n.owners)/w)])
+}
+
 func (n *gnode) draw(c canvas, st State) {
 	a, b := n.texts(st)
 	w := n.boxWidth(st)
 	x0, y0 := n.cx-w/2, n.depth*graphRowH
-	sty := graphDim
-	if len(n.owners) > 0 {
-		sty = rgb(n.owners[0])
-	}
-	c.put(x0, y0, '╭', sty)
-	c.put(x0+w-1, y0, '╮', sty)
-	c.put(x0, y0+3, '╰', sty)
-	c.put(x0+w-1, y0+3, '╯', sty)
-	for x := 1; x < w-1; x++ {
-		c.put(x0+x, y0, '─', sty)
-		c.put(x0+x, y0+3, '─', sty)
+	sty := n.segStyle(w/2, w)
+	for x := 0; x < w; x++ {
+		s := n.segStyle(x, w)
+		top, bottom := '─', '─'
+		switch x {
+		case 0:
+			top, bottom = '╭', '╰'
+		case w - 1:
+			top, bottom = '╮', '╯'
+		}
+		c.put(x0+x, y0, top, s)
+		c.put(x0+x, y0+3, bottom, s)
 	}
 	for _, y := range []int{1, 2} {
-		c.put(x0, y0+y, '│', sty)
-		c.put(x0+w-1, y0+y, '│', sty)
+		c.put(x0, y0+y, '│', n.segStyle(0, w))
+		c.put(x0+w-1, y0+y, '│', n.segStyle(w-1, w))
 	}
 	c.text(x0+(w-utf8.RuneCountInString(a))/2, y0+1, a, "\x1b[1m"+sty)
-	c.text(x0+(w-utf8.RuneCountInString(b))/2, y0+2, b, sty)
+	// each owner's name in its own colour
+	at := x0 + (w-n.ownerLen())/2
+	for i, o := range n.owners {
+		if i > 0 {
+			c.text(at, y0+2, " + ", graphDim)
+			at += 3
+		}
+		name := clip(o, graphMaxTxt)
+		c.text(at, y0+2, name, rgb(o))
+		at += utf8.RuneCountInString(name)
+	}
+	if len(n.owners) == 0 {
+		c.text(x0+(w-utf8.RuneCountInString(b))/2, y0+2, b, graphDim)
+	}
 	if n.depth > 0 {
-		c.put(n.cx, y0, '┴', sty)
+		c.put(n.cx, y0, '┴', n.segStyle(n.cx-x0, w))
 	}
 	if len(n.kids) == 0 {
 		return
 	}
-	c.put(n.cx, y0+3, '┬', sty)
+	c.put(n.cx, y0+3, '┬', n.segStyle(n.cx-x0, w))
 	first, last := n.kids[0].cx, n.kids[len(n.kids)-1].cx
 	if first == last && first == n.cx {
 		c.put(n.cx, y0+4, '│', graphEdge)
