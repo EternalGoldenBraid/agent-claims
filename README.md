@@ -49,3 +49,17 @@ Next: leases as relaunch, a handoff command, a web view, network fencing.
 ## Shared fences
 
 Several agents may own the same folder: `claims share PATH AGENT` (an owner or the human) adds AGENT to the claim on PATH. All co-owners get the same write access and may grant leases there. `claims resume` / `start` on an agent without a claim, launched inside another agent's claim, asks `Share that fence? [y/N]` (refuses non-interactively). In `claims ui`, `s` shares the folder under the cursor; `x` releases every claim on it.
+
+## Graph view
+
+`T` in `claims ui` draws the claims top-down. Each claimed folder is a box under its nearest claimed ancestor. A shared claim is one box whose border is banded in one colour per owner, with each owner's name in that colour.
+
+    ┌──────────────┐
+    │ ~/work       │
+    │ root         │
+    └──────┬───────┘
+      ┌────┴─────────────┐
+    ╭─┴────────╮   ╭─────┴────╮
+    │ api      │   │ shared   │
+    │ alice    │   │ bob + cy │
+    ╰──────────╯   ╰──────────╯

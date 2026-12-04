@@ -196,3 +196,10 @@ One Go program with the standard library only: no Node, no Python, no npm.
    the new one with the note.
 3. Web view of the claim tree, from the same state file.
 4. Network fencing.
+5. Shared-claim edit log (work package): when a file changes inside a claim with
+   several owners, record path, time and the likely writer in `log.jsonl` and
+   show it to every co-owner (`claims log` filter, a marker on the shared box in
+   the graph view). Landlock does not report writes, so a watcher (inotify or an
+   mtime scan run by `claims ui` or a small daemon) does the detecting, and the
+   writer is a best guess from which owner had a live session there. Mesh pings
+   are optional and off by default.
