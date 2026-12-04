@@ -232,3 +232,23 @@ func TestSharedClaimIsOneFence(t *testing.T) {
 		t.Fatal("shared a folder nobody claimed")
 	}
 }
+
+func TestGraphViewNestsClaimsUnderTheirNearestClaimedAncestor(t *testing.T) {
+	st := State{Claims: []Claim{
+		{"/w/a", "alpha"}, {"/w/a/sub", "beta"}, {"/w/b", "alpha"}, {"/w/b", "beta"},
+	}}
+	root := claimGraph(st, "/w", true)
+	if len(root.kids) != 2 || root.kids[0].label != "a" || len(root.kids[0].kids) != 1 || root.kids[0].kids[0].label != "sub" {
+		t.Fatalf("tree: %+v", root)
+	}
+	if len(root.kids[1].owners) != 2 {
+		t.Fatalf("shared claim should be one node with both owners: %+v", root.kids[1])
+	}
+	var ox, oy int
+	view := strings.Join(graphView(st, "/w", true, 200, 40, &ox, &oy), "\n")
+	for _, want := range []string{"alpha", "beta", "sub", "╭", "┬", "┐"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("view lacks %q:\n%s", want, view)
+		}
+	}
+}

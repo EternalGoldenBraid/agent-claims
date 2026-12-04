@@ -29,6 +29,8 @@ type treeUI struct {
 	top     int
 	message string
 	agents  bool
+	graph   bool
+	gx, gy  int
 	fences  bool
 	fenced  bool
 	cols    int
@@ -188,7 +190,13 @@ func (u *treeUI) render(st State, height int) string {
 		view = "fenced areas only"
 	}
 	b.WriteString(fmt.Sprintf("\x1b[2J\x1b[H\x1b[1mClaims\x1b[0m  %s  \x1b[2m(%s, %d/%d)\x1b[0m\n", u.root, view, at+1, len(rows)))
-	if u.agents {
+	if u.graph {
+		width := u.cols
+		if width <= 0 {
+			width = 100
+		}
+		b.WriteString("\n" + strings.Join(graphView(st, u.root, u.all, width-1, room+2, &u.gx, &u.gy), "\n") + "\n")
+	} else if u.agents {
 		b.WriteString("\nAgents\n" + agentTree(st, true) + "\n")
 	} else {
 		now := time.Now()
@@ -267,7 +275,11 @@ func (u *treeUI) render(st State, height int) string {
 		b.WriteString(fmt.Sprintf("\n  request %d  %s: %s %s -> %s  (a approves, d denies the oldest)", r.ID, r.Agent, r.Op, r.Src, r.Dst))
 	}
 	b.WriteString("\n\n" + u.message + "\n")
-	b.WriteString("\x1b[2mjk hl gg G move   c claim  s share  x release  r rename  e rename all\nf fenced/all  L open claims  H close  v who writes  t agents  q quit\x1b[0m")
+	if u.graph {
+		b.WriteString("\x1b[2mhl jk scroll  g top-left  T or Esc back to the tree  q quit\x1b[0m")
+		return b.String()
+	}
+	b.WriteString("\x1b[2mjk hl gg G move   c claim  s share  x release  r rename  e rename all\nf fenced/all  L open claims  H close  v who writes  t agents  T graph  q quit\x1b[0m")
 	return b.String()
 }
 
@@ -418,9 +430,31 @@ func uiTree(all bool) {
 				draw()
 				continue
 			}
+			if u.graph {
+				switch k {
+				case 'q', 3:
+					return
+				case 'T', 27:
+					u.graph = false
+				case 'h':
+					u.gx -= 8
+				case 'l':
+					u.gx += 8
+				case 'j':
+					u.gy += 3
+				case 'k':
+					u.gy -= 3
+				case 'g':
+					u.gx, u.gy = 0, 0
+				}
+				draw()
+				continue
+			}
 			switch k {
 			case 'q', 3:
 				return
+			case 'T':
+				u.graph, u.gx, u.gy = true, 0, 0
 			case 'j':
 				move(at + 1)
 			case 'k':

@@ -20,7 +20,7 @@ Design and decisions: [docs/design.md](docs/design.md).
     claims run kid -- copilot              # run fenced (Landlock) to kid's claims
     claims session NAME SESSION-ID         # show the session id next to the agent in the ui
     claims resume NAME [SESSION-ID] [--allow P]...  # with an id: record it for NAME first, then resume by name alone; copilot --resume <session>, fenced; writes ~/.copilot, caches (~/.cache, ~/.npm), ~/.agent-mesh
-    claims ui                              # live file tree of the claimed area, vim keys: jk hl gg G; c claim, x release, r rename owner, e rename all, f fenced areas only, L open every claim under the cursor (H closes), v who may write where (one colour per agent, several dots = shared), t agents; only $HOME unless --all
+    claims ui                              # live file tree of the claimed area, vim keys: jk hl gg G; c claim, x release, r rename owner, e rename all, f fenced areas only, L open every claim under the cursor (H closes), v who may write where (one colour per agent, several dots = shared), t agents; T graph: the claims as a top-down tree of coloured boxes, hl jk scroll, T or Esc back; only $HOME unless --all
     claims log [N]                         # every command and state change, as JSON lines in ~/.config/agent-claims/log.jsonl
     claims rename [OLD NEW]                # human only; no arguments: all names in $EDITOR (batch edit, e in ui)
     claims install-hook                    # git pre-commit check (advisory)
